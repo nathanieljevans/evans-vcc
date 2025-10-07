@@ -1,0 +1,51 @@
+# VCC Training Configuration
+# Based on parameters from cfMLM.ipynb
+
+# Data configuration
+exp_name: "v1_pert_mlm_10M_2048"
+vcc_data: "/home/teddy/local/data/vcc"
+inference_output: "/home/teddy/local/workflow_outputs/vcc/inference/v1_pert_mlm_10M_2048_inference.h5ad"
+ckpt_dir: "/home/teddy/local/workflow_outputs/vcc/checkpoints"
+script_dir: "/home/teddy/local/evans-vcc/workflow/scripts"
+
+# Shared parameters
+seq_len: 2048
+
+# Training configuration
+train:
+  # Model architecture
+  n_layers: 6
+  n_heads: 4
+  d_gene: 240
+  d_batch: 8
+  d_expr: 8
+  d_ff: 1024
+  dropout: 0.2
+  grl_lambda: 1e-1
+
+  # Training hyperparameters
+  est_pos_freq: 0.001  # Used to calculate pos_weight = 1/est_pos_freq - 1
+  weight_decay: 1e-2
+  n_epochs: 1
+  mask_prob: 0.15
+  batch_size: 128
+  num_workers: 6
+  lr: 5e-5
+  start_lr: 1e-6
+  warmup_batches: 500
+
+  # Checkpointing configuration
+  load_from_checkpoint: true
+  save_every: 25
+
+# Inference configuration
+infer:
+  n_cells: 4
+  batch_name: "vcc_train"
+  iters: 300
+  lr: 1e-1
+  optim: "Adam"
+  non_target_penalty: 1.0
+  l1_penalty: 1e-4
+  l2_penalty: 1e-4
+  dropout: 0.

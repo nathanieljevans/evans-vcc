@@ -1,0 +1,62 @@
+Assuming unrestricted shared filesystem usage.
+None
+host: DESKTOP-L6P5FBK
+Building DAG of jobs...
+Using shell: /usr/bin/bash
+Provided cores: 1 (use --cores to define parallelism)
+Rules claiming more threads will be scaled down.
+Job stats:
+job      count
+-----  -------
+all          1
+infer        1
+train        1
+total        3
+
+Select jobs to execute...
+Execute 1 jobs...
+[Tue Sep 23 23:34:56 2025]
+localrule train:
+    input: /home/teddy/local/data/vcc, /home/teddy/local/evans-vcc/workflow/scripts/train_pert_mlm.py
+    output: /home/teddy/local/workflow_outputs/vcc/checkpoints/v1_pert_mlm_10M.train_mlm_complete
+    jobid: 0
+    reason: Forced execution
+    resources: tmpdir=/tmp
+Terminating processes on user request, this might take some time.
+Traceback (most recent call last):
+
+  File "/home/teddy/miniconda3/envs/vcc/lib/python3.12/site-packages/snakemake/executors/local.py", line 232, in spawn_job
+    subprocess.check_call(cmd, shell=True)
+
+  File "/home/teddy/miniconda3/envs/vcc/lib/python3.12/subprocess.py", line 413, in check_call
+    raise CalledProcessError(retcode, cmd)
+
+subprocess.CalledProcessError: Command 'cd /home/teddy/local/evans-vcc/workflow/pert_mlm && /home/teddy/miniconda3/envs/vcc/bin/python3.12 -m snakemake --snakefile '/home/teddy/local/evans-vcc/workflow/pert_mlm/snakefile' --target-jobs 'train:' --allowed-rules train --cores 1 --attempt 1 --force-use-threads  --force --target-files-omit-workdir-adjustment --max-inventory-time 0 --nocolor --notemp --no-hooks --nolock --ignore-incomplete --rerun-triggers code params mtime software-env input --conda-frontend 'conda' --shared-fs-usage input-output software-deployment storage-local-copies sources persistence source-cache --wrapper-prefix 'https://github.com/snakemake/snakemake-wrappers/raw/' --latency-wait 5 --scheduler 'ilp' --local-storage-prefix base64//LnNuYWtlbWFrZS9zdG9yYWdl --scheduler-solver-path '/home/teddy/miniconda3/envs/vcc/bin' --default-resources base64//dG1wZGlyPXN5c3RlbV90bXBkaXI= --quiet progress rules host --mode 'subprocess' --local-groupid 'local'' died with <Signals.SIGINT: 2>.
+
+
+During handling of the above exception, another exception occurred:
+
+
+Traceback (most recent call last):
+
+  File "/home/teddy/miniconda3/envs/vcc/lib/python3.12/concurrent/futures/thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  File "/home/teddy/miniconda3/envs/vcc/lib/python3.12/site-packages/snakemake/executors/local.py", line 247, in cached_or_run
+    run_func(*args)
+
+  File "/home/teddy/miniconda3/envs/vcc/lib/python3.12/site-packages/snakemake/executors/local.py", line 234, in spawn_job
+    raise SpawnedJobError()
+
+snakemake.exceptions.SpawnedJobError
+
+[Tue Sep 23 23:34:57 2025]
+Error in rule train:
+    message: None
+    jobid: 0
+    input: /home/teddy/local/data/vcc, /home/teddy/local/evans-vcc/workflow/scripts/train_pert_mlm.py
+    output: /home/teddy/local/workflow_outputs/vcc/checkpoints/v1_pert_mlm_10M.train_mlm_complete
+Complete log(s): /home/teddy/local/evans-vcc/workflow/pert_mlm/.snakemake/log/2025-09-23T233456.657304.snakemake.log
+WorkflowError:
+At least one job did not complete successfully.

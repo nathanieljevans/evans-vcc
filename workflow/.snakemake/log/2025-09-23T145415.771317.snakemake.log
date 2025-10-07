@@ -1,0 +1,25 @@
+Assuming unrestricted shared filesystem usage.
+None
+host: DESKTOP-L6P5FBK
+Building DAG of jobs...
+Using shell: /usr/bin/bash
+Provided cores: 1 (use --cores to define parallelism)
+Rules claiming more threads will be scaled down.
+Job stats:
+job      count
+-----  -------
+all          1
+infer        1
+train        1
+total        3
+
+Select jobs to execute...
+Execute 1 jobs...
+[Tue Sep 23 14:54:15 2025]
+localrule train:
+    input: /home/teddy/local/data/vcc, scripts/train_pert_mlm.py
+    output: /home/teddy/local/workflow_outputs/vcc/checkpoints/v1_pert_mlm_10M_checkpoint.pth, /home/teddy/local/workflow_outputs/vcc/checkpoints/v1_pert_mlm_10M.train_mlm_complete
+    jobid: 1
+    reason: Forced execution
+    resources: tmpdir=/tmp
+Terminating processes on user request, this might take some time.

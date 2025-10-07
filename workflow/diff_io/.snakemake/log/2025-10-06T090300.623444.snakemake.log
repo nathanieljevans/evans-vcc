@@ -1,0 +1,51 @@
+Assuming unrestricted shared filesystem usage.
+None
+host: DESKTOP-L6P5FBK
+Building DAG of jobs...
+Using shell: /usr/bin/bash
+Provided cores: 1 (use --cores to define parallelism)
+Rules claiming more threads will be scaled down.
+Job stats:
+job      count
+-----  -------
+all          1
+infer        1
+prep         1
+total        3
+
+Select jobs to execute...
+Execute 1 jobs...
+[Mon Oct  6 09:03:01 2025]
+localrule infer:
+    input: /home/teddy/local/workflow_outputs/vcc/checkpoints/v1_diff_io.train_diff_io_complete, /home/teddy/local/evans-vcc/workflow/scripts/infer_diff_io.py, /home/teddy/local/data/vcc
+    output: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad
+    jobid: 0
+    reason: Forced execution
+    resources: tmpdir=/tmp
+[Mon Oct  6 10:31:46 2025]
+Finished jobid: 0 (Rule: infer)
+1 of 3 steps (33%) done
+Select jobs to execute...
+Execute 1 jobs...
+[Mon Oct  6 10:31:46 2025]
+localrule prep:
+    input: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad, /home/teddy/local/data/vcc/gene_names.csv
+    output: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_submission.vcc
+    jobid: 3
+    reason: Missing output files: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_submission.vcc; Input files updated by another job: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad
+    resources: tmpdir=/tmp
+[Mon Oct  6 10:32:29 2025]
+Finished jobid: 3 (Rule: prep)
+2 of 3 steps (67%) done
+Select jobs to execute...
+Execute 1 jobs...
+[Mon Oct  6 10:32:29 2025]
+localrule all:
+    input: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_submission.vcc
+    jobid: 2
+    reason: Input files updated by another job: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_submission.vcc
+    resources: tmpdir=/tmp
+[Mon Oct  6 10:32:29 2025]
+Finished jobid: 2 (Rule: all)
+3 of 3 steps (100%) done
+Complete log(s): /home/teddy/local/evans-vcc/workflow/diff_io/.snakemake/log/2025-10-06T090300.623444.snakemake.log

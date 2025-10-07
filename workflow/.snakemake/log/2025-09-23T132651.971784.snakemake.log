@@ -1,0 +1,7 @@
+Assuming unrestricted shared filesystem usage.
+None
+host: DESKTOP-L6P5FBK
+Building DAG of jobs...
+WildcardError in rule all in file "/home/teddy/local/evans-vcc/workflow/snakefile", line 11:
+Wildcards in input files cannot be determined from output files: (rule all, line 13, /home/teddy/local/evans-vcc/workflow/snakefile)
+'exp_name'

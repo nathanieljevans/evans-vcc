@@ -1,0 +1,57 @@
+Assuming unrestricted shared filesystem usage.
+None
+host: DESKTOP-L6P5FBK
+Building DAG of jobs...
+File path /home/teddy/local/workflow_outputs/vcc/checkpoints//v1_pert_mlm_3M_final_checkpoint.pth contains double '/'. This is likely unintended. It can also lead to inconsistent results of the file-matching approach used by Snakemake.
+File path /home/teddy/local/workflow_outputs/vcc/checkpoints//v1_pert_mlm_3M_final_checkpoint.pth contains double '/'. This is likely unintended. It can also lead to inconsistent results of the file-matching approach used by Snakemake.
+Using shell: /usr/bin/bash
+Provided cores: 1 (use --cores to define parallelism)
+Rules claiming more threads will be scaled down.
+Job stats:
+job      count
+-----  -------
+all          1
+train        1
+total        2
+
+Select jobs to execute...
+Execute 1 jobs...
+RuleException in rule train in file "/home/teddy/local/evans-vcc/workflow/snakefile", line 16:
+NameError: The name '" --load_from_checkpoint" if config' is unknown in this context. Please make sure that you defined that variable. Also note that braces not used for variable access have to be escaped by repeating them, i.e. {{print $1}}, when formatting the following:
+
+        mkdir -p {CKPT_DIR}
+
+        echo ""
+        echo "Starting VCC training with configuration:"
+        echo "  - Experiment: {EXP_NAME}"
+        echo "  - Epochs: {N_EPOCHS}"
+        echo "  - Batch size: {config[batch_size]}"
+        echo "  - Learning rate: {config[lr]}"
+        echo "  - Checkpoint dir: {CKPT_DIR}"
+        echo "  - Load from checkpoint: {config[load_from_checkpoint]}"
+        echo ""
+
+        python {input.script} \
+            --vcc_data {input.vcc_data} \
+            --seq_len {config[seq_len]} \
+            --n_layers {config[n_layers]} \
+            --n_heads {config[n_heads]} \
+            --d_gene {config[d_gene]} \
+            --d_batch {config[d_batch]} \
+            --d_expr {config[d_expr]} \
+            --d_ff {config[d_ff]} \
+            --dropout {config[dropout]} \
+            --grl_lambda {config[grl_lambda]} \
+            --est_pos_freq {config[est_pos_freq]} \
+            --lr {config[lr]} \
+            --weight_decay {config[weight_decay]} \
+            --n_epochs {N_EPOCHS} \
+            --mask_prob {config[mask_prob]} \
+            --batch_size {config[batch_size]} \
+            --num_workers {config[num_workers]} \
+            --warmup_batches {config[warmup_batches]} \
+            --start_lr {config[start_lr]} \
+            --ckpt_dir {CKPT_DIR} \
+            --exp_name {EXP_NAME} \
+            --save_every 1000{" --load_from_checkpoint" if config["load_from_checkpoint"] else ""}
+        

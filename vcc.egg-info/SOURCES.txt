@@ -1,0 +1,8 @@
+setup.py
+./vcc/__init__.py
+./vcc/datasets/GPTDataset.py
+./vcc/datasets/__init__.py
+vcc.egg-info/PKG-INFO
+vcc.egg-info/SOURCES.txt
+vcc.egg-info/dependency_links.txt
+vcc.egg-info/top_level.txt

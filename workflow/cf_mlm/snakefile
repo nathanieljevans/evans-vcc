@@ -1,0 +1,114 @@
+# VCC Training Workflow
+# Configuration
+configfile: "config.yaml"
+
+# Define checkpoint directory and experiment name
+CKPT_DIR = config["ckpt_dir"]
+EXP_NAME = config["exp_name"]
+N_EPOCHS = config["train"]["n_epochs"]
+
+# Final target: completed training and inference
+rule all:
+    input:
+        f"{CKPT_DIR}/{EXP_NAME}.train_mlm_complete",
+        f"{config['inference_output']}"
+
+# Main training rule
+rule train:
+    input:
+        vcc_data = config["vcc_data"],
+        script = config['script_dir'] + "/train_cf_mlm.py"
+    output:
+        completion_flag = f"{CKPT_DIR}/{EXP_NAME}.train_mlm_complete"
+    params:
+        checkpoint_path = f"{CKPT_DIR}/{EXP_NAME}_checkpoint.pth"
+    run:
+        import os
+
+        # Build the command
+        cmd = f"""
+mkdir -p {CKPT_DIR}
+echo ""
+echo "Starting VCC training with configuration:"
+echo "  - Experiment: {EXP_NAME}"
+echo "  - Epochs: {N_EPOCHS}"
+echo "  - Batch size: {config['train']['batch_size']}"
+echo "  - Learning rate: {config['train']['lr']}"
+echo "  - Checkpoint dir: {CKPT_DIR}"
+echo "  - Load from checkpoint: {config['train']['load_from_checkpoint']}"
+echo ""
+
+python {input.script} \\
+    --vcc_data {input.vcc_data} \\
+    --seq_len {config['seq_len']} \\
+    --n_layers {config['train']['n_layers']} \\
+    --n_heads {config['train']['n_heads']} \\
+    --d_gene {config['train']['d_gene']} \\
+    --d_batch {config['train']['d_batch']} \\
+    --d_expr {config['train']['d_expr']} \\
+    --d_ff {config['train']['d_ff']} \\
+    --dropout {config['train']['dropout']} \\
+    --grl_lambda {config['train']['grl_lambda']} \\
+    --est_pos_freq {config['train']['est_pos_freq']} \\
+    --lr {config['train']['lr']} \\
+    --weight_decay {config['train']['weight_decay']} \\
+    --n_epochs {N_EPOCHS} \\
+    --mask_prob {config['train']['mask_prob']} \\
+    --batch_size {config['train']['batch_size']} \\
+    --num_workers {config['train']['num_workers']} \\
+    --warmup_batches {config['train']['warmup_batches']} \\
+    --start_lr {config['train']['start_lr']} \\
+    --ckpt_dir {CKPT_DIR} \\
+    --exp_name {EXP_NAME} \\
+    --save_every {config['train']['save_every']}"""
+
+        # Add checkpoint flag if needed
+        if config['train']['load_from_checkpoint']:
+            cmd += " \\\n    --load_from_checkpoint"
+
+        # Execute the command
+        os.system(cmd)
+
+# Inference rule
+rule infer:
+    input:
+        completion_flag = f"{CKPT_DIR}/{EXP_NAME}.train_mlm_complete",
+        script = config['script_dir'] + "/infer_cf_mlm.py",
+        vcc_data = config["vcc_data"]
+    params:
+        checkpoint_path = f"{CKPT_DIR}/{EXP_NAME}_checkpoint.pth"
+    output:
+        inference_result = config["inference_output"]
+    run:
+        import os
+
+        # Build the command
+        cmd = f"""
+echo ""
+echo "Starting inference with configuration:"
+echo "  - Completion flag: {input.completion_flag}"
+echo "  - Checkpoint: {params.checkpoint_path}"
+echo "  - Output: {output.inference_result}"
+echo "  - Data: {input.vcc_data}"
+echo ""
+
+python {input.script} \\
+    --vcc_data {input.vcc_data} \\
+    --checkpoint_path {params.checkpoint_path} \\
+    --output_path {output.inference_result} \\
+    --n_cells {config['infer']['n_cells']} \\
+    --batch_name {config['infer']['batch_name']} \\
+    --iters {config['infer']['iters']} \\
+    --lr {config['infer']['lr']} \\
+    --optim {config['infer']['optim']} \\
+    --non_target_penalty {config['infer']['non_target_penalty']} \\
+    --l1_penalty {config['infer']['l1_penalty']} \\
+    --l2_penalty {config['infer']['l2_penalty']} \\
+    --dropout {config['infer']['dropout']} \\
+    --seq_len {config['seq_len']}
+"""
+
+        # Execute the command
+        result = os.system(cmd)
+        if result != 0:
+            raise RuntimeError(f"Inference script failed with exit code {result}")

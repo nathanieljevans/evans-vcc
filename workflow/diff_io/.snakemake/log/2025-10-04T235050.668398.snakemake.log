@@ -1,0 +1,94 @@
+Assuming unrestricted shared filesystem usage.
+None
+host: DESKTOP-L6P5FBK
+Building DAG of jobs...
+Using shell: /usr/bin/bash
+Provided cores: 1 (use --cores to define parallelism)
+Rules claiming more threads will be scaled down.
+Job stats:
+job      count
+-----  -------
+all          1
+infer        1
+prep         1
+train        1
+total        4
+
+Select jobs to execute...
+Execute 1 jobs...
+[Sat Oct  4 23:50:50 2025]
+localrule train:
+    input: /home/teddy/local/data/vcc, /home/teddy/local/evans-vcc/workflow/scripts/train_diff_io.py
+    output: /home/teddy/local/workflow_outputs/vcc/checkpoints/v1_diff_io.train_diff_io_complete
+    jobid: 0
+    reason: Forced execution
+    resources: tmpdir=/tmp
+[Mon Oct  6 04:14:26 2025]
+Finished jobid: 0 (Rule: train)
+1 of 4 steps (25%) done
+Select jobs to execute...
+Execute 1 jobs...
+[Mon Oct  6 04:14:26 2025]
+localrule infer:
+    input: /home/teddy/local/workflow_outputs/vcc/checkpoints/v1_diff_io.train_diff_io_complete, /home/teddy/local/evans-vcc/workflow/scripts/infer_diff_io.py, /home/teddy/local/data/vcc
+    output: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad
+    jobid: 3
+    reason: Input files updated by another job: /home/teddy/local/workflow_outputs/vcc/checkpoints/v1_diff_io.train_diff_io_complete
+    resources: tmpdir=/tmp
+[Mon Oct  6 08:07:46 2025]
+Finished jobid: 3 (Rule: infer)
+2 of 4 steps (50%) done
+Select jobs to execute...
+Execute 1 jobs...
+[Mon Oct  6 08:07:46 2025]
+localrule prep:
+    input: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad, /home/teddy/local/data/vcc/gene_names.csv
+    output: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_submission.vcc
+    jobid: 2
+    reason: Missing output files: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_submission.vcc; Input files updated by another job: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad
+    resources: tmpdir=/tmp
+Traceback (most recent call last):
+
+  File "/home/teddy/miniconda3/envs/vcc/lib/python3.12/site-packages/snakemake/executors/local.py", line 232, in spawn_job
+    subprocess.check_call(cmd, shell=True)
+
+  File "/home/teddy/miniconda3/envs/vcc/lib/python3.12/subprocess.py", line 413, in check_call
+    raise CalledProcessError(retcode, cmd)
+
+subprocess.CalledProcessError: Command 'cd /home/teddy/local/evans-vcc/workflow/diff_io && /home/teddy/miniconda3/envs/vcc/bin/python3.12 -m snakemake --snakefile '/home/teddy/local/evans-vcc/workflow/diff_io/snakefile' --target-jobs 'prep:' --allowed-rules prep --cores 1 --attempt 1 --force-use-threads  --force --target-files-omit-workdir-adjustment --max-inventory-time 0 --nocolor --notemp --no-hooks --nolock --ignore-incomplete --rerun-triggers input code params software-env mtime --conda-frontend 'conda' --shared-fs-usage persistence storage-local-copies input-output sources software-deployment source-cache --wrapper-prefix 'https://github.com/snakemake/snakemake-wrappers/raw/' --latency-wait 5 --scheduler 'ilp' --local-storage-prefix base64//LnNuYWtlbWFrZS9zdG9yYWdl --scheduler-solver-path '/home/teddy/miniconda3/envs/vcc/bin' --default-resources base64//dG1wZGlyPXN5c3RlbV90bXBkaXI= --quiet progress rules host --mode 'subprocess' --local-groupid 'local'' returned non-zero exit status 1.
+
+
+During handling of the above exception, another exception occurred:
+
+
+Traceback (most recent call last):
+
+  File "/home/teddy/miniconda3/envs/vcc/lib/python3.12/concurrent/futures/thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  File "/home/teddy/miniconda3/envs/vcc/lib/python3.12/site-packages/snakemake/executors/local.py", line 247, in cached_or_run
+    run_func(*args)
+
+  File "/home/teddy/miniconda3/envs/vcc/lib/python3.12/site-packages/snakemake/executors/local.py", line 234, in spawn_job
+    raise SpawnedJobError()
+
+snakemake.exceptions.SpawnedJobError
+
+[Mon Oct  6 08:10:02 2025]
+Error in rule prep:
+    message: None
+    jobid: 2
+    input: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad, /home/teddy/local/data/vcc/gene_names.csv
+    output: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_submission.vcc
+Shutting down, this might take some time.
+Exiting because a job execution failed. Look below for error messages
+[Mon Oct  6 08:10:02 2025]
+Error in rule prep:
+    message: None
+    jobid: 2
+    input: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad, /home/teddy/local/data/vcc/gene_names.csv
+    output: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_submission.vcc
+Complete log(s): /home/teddy/local/evans-vcc/workflow/diff_io/.snakemake/log/2025-10-04T235050.668398.snakemake.log
+WorkflowError:
+At least one job did not complete successfully.

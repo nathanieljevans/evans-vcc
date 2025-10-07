@@ -1,0 +1,24 @@
+Assuming unrestricted shared filesystem usage.
+None
+host: DESKTOP-L6P5FBK
+Building DAG of jobs...
+Using shell: /usr/bin/bash
+Provided cores: 1 (use --cores to define parallelism)
+Rules claiming more threads will be scaled down.
+Job stats:
+job      count
+-----  -------
+all          1
+infer        1
+prep         1
+total        3
+
+Select jobs to execute...
+Execute 1 jobs...
+[Tue Oct  7 16:26:33 2025]
+localrule infer:
+    input: /home/teddy/local/workflow_outputs/vcc/checkpoints/v2_diff_io.train_diff_io_complete, /home/teddy/local/evans-vcc/workflow/scripts/infer_diff_io.py, /home/teddy/local/data/vcc
+    output: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad
+    jobid: 2
+    reason: Missing output files: /home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad
+    resources: tmpdir=/tmp

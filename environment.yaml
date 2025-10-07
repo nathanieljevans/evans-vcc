@@ -1,0 +1,28 @@
+name: vcc
+
+channels:
+  - pytorch
+  - pyg
+  - conda-forge
+  - bioconda
+  - defaults
+
+dependencies:
+  - python
+  - pandas
+  - numpy
+  - pytorch::pytorch
+  - umap-learn
+  - pyg::pyg
+  - networkx
+  - scikit-learn
+  - scipy
+  - snakemake
+  - matplotlib
+  - scanpy
+  - seaborn
+  - h5py
+  - joblib
+  - pip
+  - pip:
+      - ipykernel
