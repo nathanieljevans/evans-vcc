@@ -83,10 +83,8 @@ def predict(model, gene_seq, expr_seq, pert_ix, batch_ix, inference_steps, diffu
             if how == 'mle': 
                 step_out[start_idx:end_idx] = batch_out.argmax(dim=-1)  
             elif how == 'sample': 
-                # sample with temperature
-                batch_out = batch_out / temperature 
-                probs = batch_out.softmax(dim=-1) 
-                step_out[start_idx:end_idx] = torch.distributions.Categorical(probs=probs).sample() 
+                probs = (batch_out / temperature).softmax(dim=-1)  # (B, seq_len, n_buckets)
+                step_out[start_idx:end_idx] = torch.distributions.Categorical(probs=probs).sample()
             elif how == 'expectation':
                 probs = (batch_out / temperature).softmax(dim=-1)  # (B, seq_len, n_buckets)
                 bucket_indices = torch.arange(

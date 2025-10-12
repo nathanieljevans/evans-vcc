@@ -89,12 +89,12 @@ if __name__ == "__main__":
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True, num_workers=args.num_workers, pin_memory=True, persistent_workers=True if args.num_workers > 0 else False)
 
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
-    # Note: n_genes now includes both genes and perturbations (unified vocabulary)
-    # n_perts is kept for backwards compatibility but the model uses gene_embedding for both
+    # Note: n_genes and n_perts are now separate vocabularies
+    # n_genes contains only gene tokens, n_perts contains only perturbation tokens
     model_config = {
-        'n_genes': annc.get_n_genes(),  # Includes genes + perturbations + 'non-targeting'
+        'n_genes': annc.get_n_genes(),  # Gene vocabulary size (genes + 'non-targeting')
         'n_expr': n_buckets,
-        'n_perts': annc.get_n_perts(),  # For backwards compatibility only
+        'n_perts': annc.get_n_perts(),  # Perturbation vocabulary size (separate from genes)
         'n_batches': annc.get_n_batches(),
         'n_latents': args.n_latents,
         'd_model': args.d_model,

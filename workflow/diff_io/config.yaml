@@ -2,7 +2,7 @@
 
 exp_name: "v3_diff_io"
 vcc_data: "/home/teddy/local/data/vcc"
-inference_output: "/home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad"
+inference_output: "/home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_inference.h5ad" # TODO: change to use exp name from config
 submission_output: "/home/teddy/local/workflow_outputs/vcc/inference/v1_diff_io_submission.vcc"
 gene_list: "/home/teddy/local/data/vcc/gene_names.csv"
 ckpt_dir: "/home/teddy/local/workflow_outputs/vcc/checkpoints"
@@ -12,27 +12,27 @@ script_dir: "/home/teddy/local/evans-vcc/workflow/scripts"
 train:
   # Data loading
   nvars: 8000
-  batch_size: 32
+  batch_size: 25
   num_workers: 20
   max_count: 1000
   
   # Diffusion parameters
-  max_change: 50  # Maximum count change per step (for binomial sampling)
+  max_change: 1000  # Maximum count change per step (for binomial sampling)
   binomial_prob: 0.5  # Probability parameter for binomial noise distribution
-  step_range_min: 0
-  step_range_max: 6
-  prob_no_change: 0.  # Probability of no change at each diffusion step
+  step_range_min: 1 # inclusive lower bound
+  step_range_max: 1 # inclusive upper bound
+  prob_no_change: 0.5  # Probability of no change at each diffusion step
   
   # Model architecture
-  n_latents: 512
-  d_model: 128
-  n_layers: 8
+  n_latents: 256
+  d_model: 256
+  n_layers: 6
   n_heads: 8
   d_ff: 1024
   dropout: 0.1
   
   # Training hyperparameters
-  n_epochs: 0
+  n_epochs: 5
   start_lr: 1e-5
   target_lr: 1e-4
   weight_decay: 1e-4
@@ -40,23 +40,27 @@ train:
   label_smoothing: 0.01
   warmup_batches: 1000
   
+  # EMA (Exponential Moving Average) parameters
+  ema: false  # Enable EMA for model weights
+  ema_decay: 0.999  # EMA decay factor (closer to 1.0 = slower, smoother updates)
+  
   # Checkpointing
-  load_from_checkpoint: true
-  save_every: 10000
+  load_from_checkpoint: false
+  save_every: 2500
 
 # Inference configuration
 infer:
-  n_ctrls: 5000  # Number of control cells to sample (should be >= max(n_cells) from pert_counts_Validation.csv)
+  n_ctrls: 25000  # Number of control cells to sample (should be >= max(n_cells) from pert_counts_Validation.csv)
   batch_name: "vcc_train"
   
   # Inference method
-  how: "expectation"  # 'mle', 'sample', or 'expectation' - 'sample' 
+  how: "mle"  # 'mle', 'sample', or 'expectation' - 'sample' 
   temperature: 0.5   # For sample/expected mode; 0.1-1.0, lower is more deterministic. Best: 0.5-0.7
   
   # Diffusion process (for denoising-based inference)
   # Note: If use_diffusion=true, diffusion params (max_change, binomial_prob, etc) come from train config
   use_diffusion: false  # Set to true for diffusion-based inference, false for direct OT inference
-  inference_steps: 5  # Number of denoising/refinement steps, higher is more denoising; step_range_max/2 seems to work well
+  inference_steps: 1  # Number of denoising/refinement steps, higher is more denoising; step_range_max/2 seems to work well
   
   # Performance optimization
   batch_size: 25  # Larger batch size for faster inference (25 is about as much as we can do) 

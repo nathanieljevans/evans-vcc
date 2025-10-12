@@ -29,37 +29,43 @@ class _MockAnnc:
 class CheckpointManager:
     """Handles checkpoint saving/loading with strict tokenspace validation for cfMLM models."""
     
-    def __init__(self, model, optimizer, scaler, scheduler, annc, model_config):
+    def __init__(self, model, optimizer, scaler, scheduler, annc, model_config, ema_manager=None):
         self.model = model
         self.optimizer = optimizer
         self.scaler = scaler
         self.scheduler = scheduler
         self.annc = annc
         self.model_config = model_config
+        self.ema_manager = ema_manager
         
     def save(self, filepath, epoch, best_auroc, loss):
         """Save comprehensive checkpoint."""
-        # For backwards compatibility: create pert_token_to_ix from gene_token_to_ix
-        # by filtering to only perturbations
-        pert_token_to_ix = {token: idx for token, idx in self.annc.gene_token_to_ix.items() 
-                           if token in self.annc.pert_tokens}
+        # Save separate perturbation vocabulary (not derived from gene_token_to_ix)
+        pert_token_to_ix = self.annc.pert_token_to_ix.copy()
+        
+        # If EMA is enabled, save EMA weights instead of live weights
+        if self.ema_manager is not None:
+            with self.ema_manager.apply_to(self.model):
+                model_state_dict = self.model.state_dict()
+        else:
+            model_state_dict = self.model.state_dict()
         
         checkpoint = {
-            'model_state_dict': self.model.state_dict(),
+            'model_state_dict': model_state_dict,
             'epoch': epoch,
             'best_auroc': best_auroc,
             'loss': loss,
             'model_config': self.model_config,
             'tokenspace': sorted(list(self.annc.gene_tokens)),
             'gene_token_to_ix': self.annc.gene_token_to_ix.copy(),
-            'pert_token_to_ix': pert_token_to_ix,  # Derived from gene_token_to_ix, uses same indices
+            'pert_token_to_ix': pert_token_to_ix,  # Separate perturbation vocabulary with unique indices
             'batch_token_to_ix': self.annc.batch_token_to_ix.copy(),
             'annc_metadata': {
                 'token_space': self.annc.get_tokenspace(),
                 'pert_space': self.annc.get_pertspace(),
                 'batch_space': self.annc.get_batchspace(),
             },
-            'unified_vocab': True  # Flag to indicate this uses unified gene-pert vocabulary
+            'unified_vocab': False  # Flag to indicate this uses separate gene-pert vocabularies
         }
         
         # Add training state if components exist
@@ -72,7 +78,7 @@ class CheckpointManager:
             
         torch.save(checkpoint, filepath)
         
-    def load_checkpoint(self, filepath, load_training_state=True, strict=True):
+    def load_checkpoint(self, filepath, load_training_state=True, strict=True, model_type=None):
         """Load checkpoint with strict tokenspace validation."""
         if not Path(filepath).exists():
             raise FileNotFoundError(f"Checkpoint not found: {filepath}")
@@ -99,17 +105,33 @@ class CheckpointManager:
             if self.model_config is None:
                 raise ValueError("Cannot create model: no model_config available")
             # Dynamically import and create the appropriate model based on config
-            # Try to infer model type from config or use default
-            if 'n_latents' in self.model_config:
-                # GeneceiverIO model
-                print('Loading GeneceiverIO model')
-                from vcc.models.GeneceiverIO import GeneceiverIO
-                self.model = GeneceiverIO(**self.model_config)
-            else:
-                # cfMLM or other model
-                print('Loading cfMLM model')
-                from vcc.models.cfMLM import cfMLM
-                self.model = cfMLM(**self.model_config)
+            # Try to infer model type from config or use default 
+            if model_type is None: 
+                if 'n_latents' in self.model_config:
+                    # GeneceiverIO model
+                    print('Loading GeneceiverIO model')
+                    from vcc.models.GeneceiverIO import GeneceiverIO
+                    self.model = GeneceiverIO(**self.model_config)
+                else:
+                    # cfMLM or other model
+                    print('Loading cfMLM model')
+                    from vcc.models.cfMLM import cfMLM
+                    self.model = cfMLM(**self.model_config)
+            else: 
+                if model_type == 'GeneceiverIO':
+                    print('Loading GeneceiverIO model')
+                    from vcc.models.GeneceiverIO import GeneceiverIO
+                    self.model = GeneceiverIO(**self.model_config)
+                elif model_type == 'cfMLM':
+                    print('Loading cfMLM model')
+                    from vcc.models.cfMLM import cfMLM
+                    self.model = cfMLM(**self.model_config)
+                elif model_type == 'perceiverVAE':
+                    print('Loading perceiverVAE model')
+                    from vcc.models.perceiverVAE import PerceiverVAE
+                    self.model = PerceiverVAE(**self.model_config)
+                else:
+                    raise ValueError(f"Invalid model type: {model_type}")
 
         # Create mock annc if not provided (for inference)
         if self.annc is None:
@@ -211,12 +233,9 @@ class CheckpointManager:
             raise TokenspaceMismatchError(error_msg)
         
         # Check perturbation token order/mapping
-        # With unified vocabulary, perturbations should map to gene_token_to_ix
+        # Now using separate perturbation vocabulary
         saved_pert_mapping = checkpoint.get('pert_token_to_ix', {})
-        
-        # Create current pert mapping from gene_token_to_ix (unified vocabulary)
-        current_pert_mapping = {token: idx for token, idx in current_gene_mapping.items() 
-                               if token in current_pert_tokens}
+        current_pert_mapping = self.annc.pert_token_to_ix
         
         if current_pert_mapping != saved_pert_mapping:
             mismatches = []

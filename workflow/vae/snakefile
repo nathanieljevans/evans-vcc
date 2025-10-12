@@ -1,0 +1,135 @@
+# VAE Training Workflow
+configfile: "config.yaml"
+
+CKPT_DIR = config["ckpt_dir"]
+EXP_NAME = config["exp_name"]
+
+rule all:
+    input:
+        config["submission_output"]
+
+rule train:
+    input:
+        vcc_data = config["vcc_data"],
+        script = config['script_dir'] + "/train_vae.py"
+    output:
+        completion_flag = f"{CKPT_DIR}/{EXP_NAME}.train_vae_complete"
+    params:
+        checkpoint_path = f"{CKPT_DIR}/{EXP_NAME}_checkpoint.pth"
+    run:
+        import os
+        cmd = f"""
+mkdir -p {CKPT_DIR}
+echo "Starting VAE training: {EXP_NAME}"
+python {input.script} \\
+    --vcc_data {input.vcc_data} \\
+    --nvars {config['train']['nvars']} \\
+    --batch_size {config['train']['batch_size']} \\
+    --num_workers {config['train']['num_workers']} \\
+    --max_count {config['train']['max_count']} \\
+    --latent_dim {config['train']['latent_dim']} \\
+    --n_latents {config['train']['n_latents']} \\
+    --d_model {config['train']['d_model']} \\
+    --n_layers {config['train']['n_layers']} \\
+    --n_heads {config['train']['n_heads']} \\
+    --d_ff {config['train']['d_ff']} \\
+    --dropout {config['train']['dropout']} \\
+    --n_epochs {config['train']['n_epochs']} \\
+    --start_lr {config['train']['start_lr']} \\
+    --target_lr {config['train']['target_lr']} \\
+    --weight_decay {config['train']['weight_decay']} \\
+    --label_smoothing {config['train']['label_smoothing']} \\
+    --warmup_batches {config['train']['warmup_batches']} \\
+    --start_kl {config['train']['start_kl']} \\
+    --target_kl {config['train']['target_kl']} \\
+    --kl_anneal_steps {config['train']['kl_anneal_steps']} \\
+    --expr_weight {config['train']['expr_weight']} \\
+    --consistency_weight {config['train']['consistency_weight']} \\
+    --logvar_clamp {config['train']['logvar_clamp']} \\
+    --grad_clip_norm {config['train']['grad_clip_norm']} \\
+    --au_threshold {config['train']['au_threshold']} \\
+    --ckpt_dir {CKPT_DIR} \\
+    --exp_name {EXP_NAME} \\
+    --save_every {config['train']['save_every']}"""
+        if config['train']['load_from_checkpoint']:
+            cmd += " \\\n    --load_from_checkpoint"
+        if config['train']['bert_parameter_decays']:
+            cmd += " \\\n    --bert_parameter_decays"
+        if config['train']['ema']:
+            cmd += " \\\n    --ema"
+            cmd += f" \\\n    --ema_decay {config['train']['ema_decay']}"
+        os.system(cmd)
+
+# Inference rule
+rule infer:
+    input:
+        completion_flag = f"{CKPT_DIR}/{EXP_NAME}.train_vae_complete",
+        script = config['script_dir'] + "/infer_vae.py",
+        vcc_data = config["vcc_data"]
+    params:
+        checkpoint_path = f"{CKPT_DIR}/{EXP_NAME}_checkpoint.pth"
+    output:
+        inference_result = config["inference_output"]
+    run:
+        import os
+
+        # Build the command
+        cmd = f"""
+echo ""
+echo "Starting VAE inference with configuration:"
+echo "  - Completion flag: {input.completion_flag}"
+echo "  - Checkpoint: {params.checkpoint_path}"
+echo "  - Output: {output.inference_result}"
+echo "  - Data: {input.vcc_data}"
+echo ""
+
+python {input.script} \\
+    --vcc_data {input.vcc_data} \\
+    --checkpoint_path {params.checkpoint_path} \\
+    --output_path {output.inference_result} \\
+    --max_count {config['train']['max_count']} \\
+    --batch_name {config['infer']['batch_name']} \\
+    --n_ctrl_samples {config['infer']['n_ctrl_samples']} \\
+    --how {config['infer']['how']} \\
+    --temperature {config['infer']['temperature']} \\
+    --batch_size {config['infer']['batch_size']}"""
+        
+        # Add optional flags
+        if config['infer']['use_amp']:
+            cmd += " \\\n    --use_amp"
+
+        # Execute the command
+        result = os.system(cmd)
+        if result != 0:
+            raise RuntimeError(f"Inference script failed with exit code {result}")
+
+# Prep rule for submission using cell-eval
+rule prep:
+    input:
+        inference_result = config["inference_output"],
+        gene_list = config["gene_list"]
+    output:
+        submission_result = config["submission_output"]
+    run:
+        import os
+
+        # Build the command
+        cmd = f"""
+echo ""
+echo "Preparing submission file using cell-eval prep:"
+echo "  - Input: {input.inference_result}"
+echo "  - Gene list: {input.gene_list}"
+echo "  - Output: {output.submission_result}"
+echo ""
+
+cell-eval prep \\
+    -i {input.inference_result} \\
+    -g {input.gene_list} \\
+    -o {output.submission_result}
+"""
+
+        # Execute the command
+        result = os.system(cmd)
+        if result != 0:
+            raise RuntimeError(f"cell-eval prep failed with exit code {result}")
+

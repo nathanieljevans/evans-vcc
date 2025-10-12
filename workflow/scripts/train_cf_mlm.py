@@ -251,6 +251,10 @@ if __name__ == "__main__":
     # Training loop
     ############################################################
 
+    # check dropout and weight decay
+    print(f'Dropout: {model.dropout}')
+    print(f'Weight decay: {training_config["weight_decay"]}')
+
     for epoch in range(start_epoch, training_config['n_epochs']):
 
         model.train()

@@ -1,0 +1,71 @@
+# VAE Training Configuration
+
+exp_name: "v2_vae"
+vcc_data: "/home/teddy/local/data/vcc"
+inference_output: "/home/teddy/local/workflow_outputs/vcc/inference/v1_vae_inference.h5ad"
+submission_output: "/home/teddy/local/workflow_outputs/vcc/inference/v1_vae_submission.vcc"
+gene_list: "/home/teddy/local/data/vcc/gene_names.csv"
+ckpt_dir: "/home/teddy/local/workflow_outputs/vcc/checkpoints"
+script_dir: "/home/teddy/local/evans-vcc/workflow/scripts"
+
+# Training configuration
+train:
+  # Data loading
+  nvars: 8000
+  batch_size: 64
+  num_workers: 20
+  max_count: 1000
+  
+  # Model architecture
+  latent_dim: 32  # Dimension of VAE latent space (u)
+  n_latents: 64  # Number of perceiver latent vectors
+  d_model: 64
+  n_layers: 4
+  n_heads: 4
+  d_ff: 512
+  dropout: 0.1
+  
+  # Training hyperparameters
+  n_epochs: 3
+  start_lr: 1e-5
+  target_lr: 1e-4
+  weight_decay: 1e-4
+  bert_parameter_decays: true  # Use BERT-style parameter decay (no decay for LayerNorm and biases)
+  label_smoothing: 0.01
+  warmup_batches: 10
+  grad_clip_norm: 5.0  # Gradient clipping max norm for stability
+  
+  # Loss weights (Conditional VAE - no perturbation classification)
+  start_kl: 0.0  # Starting KL weight (annealing from 0 helps prevent posterior collapse)
+  target_kl: 1e-2  # Target KL weight (beta-VAE)
+  kl_anneal_steps: 10000  # Linearly anneal KL weight over this many steps
+  expr_weight: 1.0  # Weight for expression reconstruction loss
+  consistency_weight: 0.01  # Weight for consistency loss between split sequences (too high causes collapse!)
+  
+  # Model stability
+  logvar_clamp: 10.0  # Clamp log variance to [-logvar_clamp, logvar_clamp] for numerical stability
+  au_threshold: 0.1  # KL threshold (nats) for counting active units. Higher=stricter. Range: 0.01 (lenient) to 0.5 (strict)
+  
+  # EMA (Exponential Moving Average) parameters
+  ema: false  # Enable EMA for model weights
+  ema_decay: 0.999  # EMA decay factor (closer to 1.0 = slower, smoother updates)
+  
+  # Checkpointing
+  load_from_checkpoint: false
+  save_every: 2500
+
+# Inference configuration
+infer:
+  n_ctrl_samples: 25000  # Number of control cells to generate from latent space
+  batch_name: "vcc_train"
+  
+  # Output decoding strategy (how to convert expression logits to counts)
+  how: "sample"  # 'mle' (argmax, deterministic), 'sample' (stochastic), or 'expectation' (weighted avg)
+                 # 'sample' recommended for biological diversity and realistic cell-to-cell variability
+  temperature: 0.7   # Sampling temperature: lower=more deterministic, higher=more diverse. Range: 0.5-1.0
+  
+  # Performance optimization
+  batch_size: 32  # Batch size for inference (larger = faster, but limited by GPU memory)
+  use_amp: true  # Use automatic mixed precision (2-3x speedup on modern GPUs)
+
+

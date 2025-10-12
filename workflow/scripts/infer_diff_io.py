@@ -162,7 +162,7 @@ def main():
         try:
             # Check if gene is in the vocabulary
             if gene not in annc.gene_token_to_ix:
-                print(f"Warning: Gene {gene} not in vocabulary, skipping...")
+                print(f"Warning: Gene {gene} not in gene vocabulary, skipping...")
                 continue
             
             # Get n_cells for this specific gene
@@ -175,32 +175,38 @@ def main():
             batch_seq_sub = batch_seq[subsample_indices]
             expr_seq_sub = expr_seq[subsample_indices]
             
-            # Create perturbation sequence for this target gene
-            pert_token_ix = torch.tensor([annc.gene_token_to_ix[gene]], dtype=torch.long)
-            pert_seq = pert_token_ix.view(1, -1).expand(n_cells_for_gene, -1)
-            
-            print(f"Created perturbation sequence for {gene} (index: {pert_token_ix.item()})")
+            # Check if perturbation is in the training set
+            if gene not in annc.pert_token_to_ix:
+                print(f"Warning: Perturbation {gene} not in training set, returning controls...")
+                # Return control cells instead of predictions
+                xhat_pert = expr_seq_sub.cpu().numpy()
+            else:
+                # Create perturbation sequence for this target gene using separate pert vocabulary
+                pert_token_ix = torch.tensor([annc.pert_token_to_ix[gene]], dtype=torch.long)
+                pert_seq = pert_token_ix.view(1, -1).expand(n_cells_for_gene, -1)
+                
+                print(f"Created perturbation sequence for {gene} (pert_index: {pert_token_ix.item()})")
 
-            # Predict perturbed expression using the subsampled control cells
-            print("Predicting perturbed expression...")
-            pert_xhat = predict(
-                model, 
-                gene_seq_sub, 
-                expr_seq_sub,  # Use subsampled control cells as input
-                pert_seq, 
-                batch_seq_sub,
-                inference_steps=args.inference_steps,
-                diffusion_process=diffusion_process,  # None for OT, DiffusionProcess for denoising
-                how=args.how,  # 'mle', 'sample', or 'expected'
-                device=device, 
-                batch_size=args.batch_size,
-                temperature=args.temperature,
-                use_amp=args.use_amp,  # Enable mixed precision
-                verbose=True
-            )
+                # Predict perturbed expression using the subsampled control cells
+                print("Predicting perturbed expression...")
+                pert_xhat = predict(
+                    model, 
+                    gene_seq_sub, 
+                    expr_seq_sub,  # Use subsampled control cells as input
+                    pert_seq, 
+                    batch_seq_sub,
+                    inference_steps=args.inference_steps,
+                    diffusion_process=diffusion_process,  # None for OT, DiffusionProcess for denoising
+                    how=args.how,  # 'mle', 'sample', or 'expected'
+                    device=device, 
+                    batch_size=args.batch_size,
+                    temperature=args.temperature,
+                    use_amp=args.use_amp,  # Enable mixed precision
+                    verbose=True
+                )
 
-            # Convert to numpy array
-            xhat_pert = pert_xhat.cpu().numpy()
+                # Convert to numpy array
+                xhat_pert = pert_xhat.cpu().numpy()
 
             print(f"Predicted perturbed shape: {xhat_pert.shape}")
 

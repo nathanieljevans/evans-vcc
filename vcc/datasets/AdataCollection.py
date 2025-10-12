@@ -8,10 +8,11 @@ class AdataCollection(torch.utils.data.Dataset):
 
         self.n_obs = 0
         self.gene_tokens = set(['non-targeting'])  # Initialize with non-targeting token
-        self.pert_tokens = set()  # Keep for tracking perturbations separately
+        self.pert_tokens = set(['non-targeting'])  # Separate perturbation vocabulary
         self.batch_tokens = set()
         
-        self.gene_token_to_ix = {}  # Now includes both genes and perturbations
+        self.gene_token_to_ix = {}  # Gene vocabulary only
+        self.pert_token_to_ix = {}  # Perturbation vocabulary (separate from genes)
         self.batch_token_to_ix = {}
 
         self.adata_idx_start = [0]
@@ -75,13 +76,12 @@ class AdataCollection(torch.utils.data.Dataset):
 
         self.n_obs += adata.n_obs
 
-        # Add gene names to gene tokens
+        # Add gene names to gene tokens (genes only, not perturbations)
         self.gene_tokens = self.gene_tokens.union(set(adata.var[req_map['gene']].values.tolist()))
         
-        # Track perturbations separately but also add them to gene tokens (unified vocabulary)
+        # Track perturbations separately (not merged with gene tokens)
         pert_set = set(adata.obs[req_map['pert']].values.tolist())
         self.pert_tokens = self.pert_tokens.union(pert_set)
-        self.gene_tokens = self.gene_tokens.union(pert_set)  # Merge perturbations into gene tokens
 
         if req_map['batch'] is None: 
             self.batch_tokens = self.batch_tokens.union(set([name]))
@@ -91,8 +91,9 @@ class AdataCollection(torch.utils.data.Dataset):
         self.adata_idx_start.append(self.n_obs)
         self.adata_idx_list.append(name)
 
-        # Now gene_token_to_ix includes both genes and perturbations
+        # Separate vocabularies for genes and perturbations
         self.gene_token_to_ix = {x: i for i, x in enumerate(sorted(list(self.gene_tokens)))}
+        self.pert_token_to_ix = {x: i for i, x in enumerate(sorted(list(self.pert_tokens)))}
         self.batch_token_to_ix = {x: i for i, x in enumerate(sorted(list(self.batch_tokens)))}
 
     def __str__(self): 
@@ -215,8 +216,8 @@ class AdataCollection(torch.utils.data.Dataset):
         assert not torch.isnan(x).any(), 'x is nan'
         assert not torch.isinf(x).any(), 'x is inf'
 
-        # Now pert_idx uses the unified gene_token_to_ix vocabulary
-        pert_idx = torch.tensor([self.gene_token_to_ix[pert_token]], dtype=torch.long)
+        # Now pert_idx uses the separate pert_token_to_ix vocabulary
+        pert_idx = torch.tensor([self.pert_token_to_ix[pert_token]], dtype=torch.long)
 
         return x, gene_token_ixs, batch_token_ix, pert_idx
 
@@ -255,8 +256,8 @@ class AdataCollection(torch.utils.data.Dataset):
         gene_token_ixs = torch.tensor([self.gene_token_to_ix[x] for x in gene_names], dtype=torch.long)
         gene_token_ixs = gene_token_ixs.view(1, -1).expand(n_obs, -1)
 
-        # Now pert_token_ix uses the unified gene_token_to_ix vocabulary
-        pert_token_ix = torch.tensor([self.gene_token_to_ix[pert_token]], dtype=torch.long)
+        # Now pert_token_ix uses the separate pert_token_to_ix vocabulary
+        pert_token_ix = torch.tensor([self.pert_token_to_ix[pert_token]], dtype=torch.long)
         pert_token_ix = pert_token_ix.view(1, -1).expand(n_obs, -1) 
 
         batch_token = torch.tensor([self.batch_token_to_ix[adata_name]], dtype=torch.long)

@@ -51,6 +51,9 @@ python {input.script} \\
             cmd += " \\\n    --load_from_checkpoint"
         if config['train']['bert_parameter_decays']:
             cmd += " \\\n    --bert_parameter_decays"
+        if config['train']['ema']:
+            cmd += " \\\n    --ema"
+            cmd += f" \\\n    --ema_decay {config['train']['ema_decay']}"
         os.system(cmd)
 
 # Inference rule
@@ -96,8 +99,6 @@ python {input.script} \\
             cmd += " \\\n    --use_amp"
         if config['infer']['use_diffusion']:
             cmd += " \\\n    --use_diffusion"
-        
-        cmd += "\n\"\"\""
 
         # Execute the command
         result = os.system(cmd)
