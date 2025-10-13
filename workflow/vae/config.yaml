@@ -1,9 +1,10 @@
 # VAE Training Configuration
 
 exp_name: "v2_vae"
+inference_output: "/home/teddy/local/workflow_outputs/vcc/inference/v2_vae_inference.h5ad"
+submission_output: "/home/teddy/local/workflow_outputs/vcc/inference/v2_vae_submission.vcc"
+
 vcc_data: "/home/teddy/local/data/vcc"
-inference_output: "/home/teddy/local/workflow_outputs/vcc/inference/v1_vae_inference.h5ad"
-submission_output: "/home/teddy/local/workflow_outputs/vcc/inference/v1_vae_submission.vcc"
 gene_list: "/home/teddy/local/data/vcc/gene_names.csv"
 ckpt_dir: "/home/teddy/local/workflow_outputs/vcc/checkpoints"
 script_dir: "/home/teddy/local/evans-vcc/workflow/scripts"
@@ -11,32 +12,32 @@ script_dir: "/home/teddy/local/evans-vcc/workflow/scripts"
 # Training configuration
 train:
   # Data loading
-  nvars: 8000
-  batch_size: 64
+  nvars: 2000
+  batch_size: 200
   num_workers: 20
   max_count: 1000
   
   # Model architecture
-  latent_dim: 32  # Dimension of VAE latent space (u)
+  latent_dim: 128  # Dimension of VAE latent space (u)
   n_latents: 64  # Number of perceiver latent vectors
   d_model: 64
   n_layers: 4
   n_heads: 4
-  d_ff: 512
+  d_ff: 1024
   dropout: 0.1
   
   # Training hyperparameters
-  n_epochs: 3
+  n_epochs: 5
   start_lr: 1e-5
   target_lr: 1e-4
   weight_decay: 1e-4
   bert_parameter_decays: true  # Use BERT-style parameter decay (no decay for LayerNorm and biases)
   label_smoothing: 0.01
-  warmup_batches: 10
+  warmup_batches: 100
   grad_clip_norm: 5.0  # Gradient clipping max norm for stability
   
   # Loss weights (Conditional VAE - no perturbation classification)
-  start_kl: 0.0  # Starting KL weight (annealing from 0 helps prevent posterior collapse)
+  start_kl: 1e-4  # Starting KL weight (annealing from 0 helps prevent posterior collapse)
   target_kl: 1e-2  # Target KL weight (beta-VAE)
   kl_anneal_steps: 10000  # Linearly anneal KL weight over this many steps
   expr_weight: 1.0  # Weight for expression reconstruction loss
@@ -51,17 +52,17 @@ train:
   ema_decay: 0.999  # EMA decay factor (closer to 1.0 = slower, smoother updates)
   
   # Checkpointing
-  load_from_checkpoint: false
+  load_from_checkpoint: true
   save_every: 2500
 
 # Inference configuration
 infer:
   n_ctrl_samples: 25000  # Number of control cells to generate from latent space
   batch_name: "vcc_train"
+  predict_ctrls: false  # If true, sample control cells from VAE. If false, sample from training non-targeting cells
   
   # Output decoding strategy (how to convert expression logits to counts)
   how: "sample"  # 'mle' (argmax, deterministic), 'sample' (stochastic), or 'expectation' (weighted avg)
-                 # 'sample' recommended for biological diversity and realistic cell-to-cell variability
   temperature: 0.7   # Sampling temperature: lower=more deterministic, higher=more diverse. Range: 0.5-1.0
   
   # Performance optimization

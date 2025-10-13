@@ -336,8 +336,9 @@ if __name__ == "__main__":
                 
                 # Compute R² for consistency (explained variance)
                 # Flatten both latents and compute how well u_mu2 predicts u_mu1
-                u_mu1_flat = u_mu1.detach().cpu().numpy().ravel()
-                u_mu2_flat = u_mu2.detach().cpu().numpy().ravel()
+                # Convert to float64 to prevent overflow
+                u_mu1_flat = u_mu1.detach().cpu().numpy().ravel().astype(np.float64)
+                u_mu2_flat = u_mu2.detach().cpu().numpy().ravel().astype(np.float64)
                 cons_r2 = r2_score(u_mu1_flat, u_mu2_flat)
 
             scaler.scale(loss).backward()
@@ -367,8 +368,9 @@ if __name__ == "__main__":
                 expr_top3 = (expr_logits_full.topk(3, dim=-1).indices == expr_seq.unsqueeze(-1)).any(dim=-1).float().mean().item()
                 
                 # Pearson correlation for expression
-                target_flat = expr_seq.cpu().numpy().ravel()
-                pred_flat = expr_pred.cpu().numpy().ravel()
+                # Convert to float64 to prevent overflow in correlation calculation
+                target_flat = expr_seq.cpu().numpy().ravel().astype(np.float64)
+                pred_flat = expr_pred.cpu().numpy().ravel().astype(np.float64)
                 
                 if pred_flat.std() == 0:
                     expr_r = 0.0

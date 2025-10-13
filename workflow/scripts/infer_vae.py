@@ -28,6 +28,7 @@ def get_args():
     # Inference parameters
     parser.add_argument('--n_samples', type=int, default=3000, help='Number of samples to generate per perturbation')
     parser.add_argument('--n_ctrl_samples', type=int, default=3000, help='Number of control (non-targeting) samples to generate')
+    parser.add_argument('--predict_ctrls', action='store_true', help='If set, sample control cells from VAE. Otherwise, sample from training non-targeting cells')
     parser.add_argument('--how', type=str, default='sample', choices=['mle', 'sample', 'expectation'], help='Inference mode: mle, sample, or expected')
     parser.add_argument('--temperature', type=float, default=0.5, help='Temperature for sampling/expected (0.1-1.0, lower is more deterministic)')
     parser.add_argument('--batch_size', type=int, default=512, help='Batch size for inference (larger = faster, use 256-1024)')
@@ -37,76 +38,33 @@ def get_args():
     return args
 
 
-def sample_from_vae(model, n_samples, gene_seq, pert_idx, batch_idx, how='sample', 
-                    temperature=1.0, device='cuda', batch_size=512, use_amp=True):
+def sample_ctrl_from_training(adata_train, n_ctrl_samples, gene_names, seed=42):
     """
-    Sample from VAE decoder by drawing from latent space
+    Sample control cells from training non-targeting cells
     
     Args:
-        model: Trained PerceiverVAE model
-        n_samples: Number of samples to generate
-        gene_seq: Gene sequence (shape: [n_genes])
-        pert_idx: Perturbation index (scalar)
-        batch_idx: Batch index (scalar)
-        how: Inference mode ('mle', 'sample', 'expectation')
-        temperature: Temperature for sampling
-        device: Device to run inference on
-        batch_size: Batch size for inference
-        use_amp: Use automatic mixed precision
+        adata_train: Training AnnData object
+        n_ctrl_samples: Number of control samples to draw
+        gene_names: List of gene names (ordered)
+        seed: Random seed for reproducibility
         
     Returns:
-        Generated expression matrix (n_samples x n_genes)
+        Sampled expression matrix (n_ctrl_samples x n_genes)
     """
-    model.eval()
+    # Filter to non-targeting cells
+    non_targeting_mask = adata_train.obs['target_gene'] == 'non-targeting'
+    ctrl_cells = adata_train[non_targeting_mask]
     
-    all_samples = []
-    n_batches = (n_samples + batch_size - 1) // batch_size
+    print(f"Found {ctrl_cells.shape[0]} non-targeting cells in training data")
     
-    with torch.no_grad():
-        for i in range(n_batches):
-            batch_start = i * batch_size
-            batch_end = min((i + 1) * batch_size, n_samples)
-            current_batch_size = batch_end - batch_start
-            
-            # Sample from standard normal latent space
-            u = torch.randn(current_batch_size, model.latent_dim, 1, device=device)
-            
-            # Prepare conditioning
-            pert_idx_batch = torch.tensor([pert_idx], dtype=torch.long, device=device).unsqueeze(0).expand(current_batch_size, -1)
-            batch_idx_batch = torch.tensor([batch_idx], dtype=torch.long, device=device).unsqueeze(0).expand(current_batch_size, -1)
-            
-            # Prepare gene sequence for decoding (query)
-            query_seq = gene_seq.unsqueeze(0).expand(current_batch_size, -1).to(device)
-            
-            # Run through decoder
-            with torch.cuda.amp.autocast(enabled=use_amp):
-                # Embed conditioning
-                z_pert = model.pert_norm(model.pert_embedding(pert_idx_batch))
-                z_batch = model.batch_norm(model.batch_embedding(batch_idx_batch))
-                
-                # Decode
-                z = model.decoder(u, z_pert, z_batch)
-                
-                # Get expression logits
-                expr_logits, _ = model.query_decoder(z, query_seq)
-            
-            # Sample based on method
-            if how == 'mle':
-                expr_pred = expr_logits.argmax(dim=-1)
-            elif how == 'sample':
-                expr_pred = torch.multinomial(
-                    torch.softmax(expr_logits / temperature, dim=-1).view(-1, expr_logits.size(-1)),
-                    num_samples=1
-                ).view(expr_logits.size(0), expr_logits.size(1))
-            elif how == 'expectation':
-                probs = torch.softmax(expr_logits / temperature, dim=-1)
-                expr_pred = (probs * torch.arange(expr_logits.size(-1), device=device).float()).sum(dim=-1)
-            else:
-                raise ValueError(f"Unknown inference method: {how}")
-            
-            all_samples.append(expr_pred.cpu().numpy())
+    # Sample with replacement
+    np.random.seed(seed)
+    sample_indices = np.random.choice(ctrl_cells.shape[0], size=n_ctrl_samples, replace=True)
     
-    return np.concatenate(all_samples, axis=0)
+    # Extract samples
+    X_sampled = ctrl_cells.X[sample_indices].toarray() if hasattr(ctrl_cells.X, 'toarray') else ctrl_cells.X[sample_indices]
+    
+    return X_sampled
 
 
 def main():
@@ -116,14 +74,14 @@ def main():
     Approach:
     1. Load validation target genes and n_cells from pert_counts_Validation.csv
     2. For control cells (non-targeting):
-       - Sample from standard normal latent space
-       - Condition on batch and 'non-targeting' perturbation
+       - If predict_ctrls=True: Sample from VAE latent space using model.sample()
+       - If predict_ctrls=False: Sample from training non-targeting cells
        - Generate n_ctrl_samples control cells
     3. For each target gene:
        - Check if gene is in perturbation vocabulary
        - If not in vocabulary, return control-like samples (using 'non-targeting' perturbation)
        - If in vocabulary:
-         - Sample from standard normal latent space
+         - Sample from VAE latent space using model.sample()
          - Condition on batch and gene perturbation
          - Generate n_samples (from pert_counts) perturbed cells
     4. Organize results: control cells + all predicted perturbations
@@ -166,7 +124,7 @@ def main():
     # Load checkpoint
     print("Loading checkpoint...")
     checkpoint_manager = CheckpointManager(model=None, optimizer=None, scaler=None, scheduler=None, annc=annc, model_config=None)
-    checkpoint_manager.load_checkpoint(args.checkpoint_path, load_training_state=False, strict=True)
+    checkpoint_manager.load_checkpoint(args.checkpoint_path, load_training_state=False, strict=True, model_type='perceiverVAE')
     print(f"Loaded checkpoint from: {args.checkpoint_path}")
 
     model = checkpoint_manager.model
@@ -174,8 +132,9 @@ def main():
     model = model.eval()
 
     # Get gene sequence (all genes in order)
-    gene_names = annc.get_tokenspace()
-    gene_seq = torch.arange(len(gene_names), dtype=torch.long)
+    # IMPORTANT: ensure gene seq is in the proper order as indexed by tokenspace
+    gene_names = annc.adatas['vcc_train']['adata'].var['index'].values.tolist()
+    gene_seq = torch.tensor([annc.gene_token_to_ix[g] for g in gene_names], dtype=torch.long)
     
     # Get batch index
     if args.batch_name not in annc.batch_token_to_ix:
@@ -188,7 +147,7 @@ def main():
     # Initialize result collection
     all_predictions = []
 
-    # Generate control cells (inferred from latent space, not sampled from data)
+    # Generate control cells
     print()
     print('-'*100)
     print("Generating control cells (non-targeting)...")
@@ -199,19 +158,34 @@ def main():
     
     ctrl_pert_idx = annc.pert_token_to_ix['non-targeting']
     
-    print(f"Sampling {args.n_ctrl_samples} control cells from latent space...")
-    x_ctrl = sample_from_vae(
-        model=model,
-        n_samples=args.n_ctrl_samples,
-        gene_seq=gene_seq,
-        pert_idx=ctrl_pert_idx,
-        batch_idx=batch_idx,
-        how=args.how,
-        temperature=args.temperature,
-        device=device,
-        batch_size=args.batch_size,
-        use_amp=args.use_amp
-    )
+    if args.predict_ctrls:
+        # Sample from VAE latent space
+        print(f"Sampling {args.n_ctrl_samples} control cells from VAE latent space...")
+        
+        # Prepare inputs for model.sample()
+        pert_idx_batch = torch.full((args.n_ctrl_samples,), ctrl_pert_idx, dtype=torch.long, device=device)
+        batch_idx_batch = torch.full((args.n_ctrl_samples,), batch_idx, dtype=torch.long, device=device)
+        query_seq = gene_seq.to(device)
+        
+        # Use model's sample method
+        x_ctrl = model.sample(
+            pert_idx=pert_idx_batch,
+            batch_idx=batch_idx_batch,
+            query_seq=query_seq,
+            grad=False,
+            amp=args.use_amp,
+            how=args.how,
+            temperature=args.temperature,
+            batch_size=args.batch_size
+        ).cpu().numpy()
+    else:
+        # Sample from training non-targeting cells
+        print(f"Sampling {args.n_ctrl_samples} control cells from training data...")
+        x_ctrl = sample_ctrl_from_training(
+            adata_train=adata_train,
+            n_ctrl_samples=args.n_ctrl_samples,
+            gene_names=gene_names
+        )
     
     print(f"Generated control cells shape: {x_ctrl.shape}")
     
@@ -254,20 +228,25 @@ def main():
             
             print(f"Using perturbation index: {pert_idx}")
             
-            # Sample from latent space and decode
-            print(f"Sampling from latent space...")
-            xhat_pert = sample_from_vae(
-                model=model,
-                n_samples=n_cells_for_gene,
-                gene_seq=gene_seq,
-                pert_idx=pert_idx,
-                batch_idx=batch_idx,
+            # Sample from VAE using model's sample method
+            print(f"Sampling from VAE latent space...")
+            
+            # Prepare inputs for model.sample()
+            pert_idx_batch = torch.full((n_cells_for_gene,), pert_idx, dtype=torch.long, device=device)
+            batch_idx_batch = torch.full((n_cells_for_gene,), batch_idx, dtype=torch.long, device=device)
+            query_seq = gene_seq.to(device)
+            
+            # Use model's sample method
+            xhat_pert = model.sample(
+                pert_idx=pert_idx_batch,
+                batch_idx=batch_idx_batch,
+                query_seq=query_seq,
+                grad=False,
+                amp=args.use_amp,
                 how=args.how,
                 temperature=args.temperature,
-                device=device,
-                batch_size=args.batch_size,
-                use_amp=args.use_amp
-            )
+                batch_size=args.batch_size
+            ).cpu().numpy()
 
             print(f"Generated perturbed shape: {xhat_pert.shape}")
 

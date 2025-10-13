@@ -97,6 +97,8 @@ python {input.script} \\
         # Add optional flags
         if config['infer']['use_amp']:
             cmd += " \\\n    --use_amp"
+        if config['infer']['predict_ctrls']:
+            cmd += " \\\n    --predict_ctrls"
 
         # Execute the command
         result = os.system(cmd)

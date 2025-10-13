@@ -31,28 +31,11 @@ class encoder(torch.nn.Module):
                                                 dropout=dropout, 
                                                 return_attn=False) 
 
-        enc_layer = nn.TransformerEncoderLayer(
-                                d_model=d_model,
-                                nhead=n_heads,
-                                dim_feedforward=d_ff,
-                                dropout=dropout,
-                                activation="gelu",
-                                batch_first=True,
-                                )
-        self.latent_transformer = nn.TransformerEncoder(encoder_layer=enc_layer, 
-                                                        num_layers=n_layers)
-
-        self.query_decoder = QueryDecoder(n_queries_vocab=latent_dim*2, 
-                                          d_model=d_model, 
-                                          out_dim=1, 
-                                          n_heads=n_heads, 
-                                          d_ff=d_ff, 
-                                          dropout=dropout, 
-                                          return_attn=False, 
-                                          tie_query_emb=None) 
-
-        self.register_buffer('latent_mu_ixs', torch.arange(latent_dim, dtype=torch.long))
-        self.register_buffer('latent_logvar_ixs', torch.arange(latent_dim, 2*latent_dim, dtype=torch.long))
+        self.mlp = MLP(in_dim=d_model*2 + n_latents*d_model,
+                       out_dim=latent_dim*2, 
+                       layers=2, 
+                       channels=d_ff, 
+                       dropout=0)
 
         self.apply(self._init_weights)
 
@@ -65,17 +48,13 @@ class encoder(torch.nn.Module):
         B = z.shape[0]
 
         z, _ = self.cross_attn(z) # shape: (B, n_latents, d_model)
-
-        z = self.latent_transformer(z) # shape: (B, n_latents, d_model)
-        z = torch.cat([z_pert, z_batch, z], dim=1) # shape: (B, n_latents + 2, d_model)
-
-        # Expand index buffers to batch dimension: (latent_dim,) -> (B, latent_dim)
-        latent_mu_ixs = self.latent_mu_ixs.unsqueeze(0).expand(B, -1)
-        latent_logvar_ixs = self.latent_logvar_ixs.unsqueeze(0).expand(B, -1)
-
-        u_mu, _ = self.query_decoder(z, latent_mu_ixs) # shape: (B, latent_dim, 1)
-        u_logvar, _ = self.query_decoder(z, latent_logvar_ixs) # shape: (B, latent_dim, 1)
+        z = z.reshape(B, self.n_latents*self.d_model) 
+        z = torch.cat([z_pert.view(B, self.d_model), z_batch.view(B, self.d_model), z], dim=1) # shape: (B, latent_dim*2 + n_latents*d_model)
         
+        out = self.mlp(z) # shape: (B, latent_dim*2) 
+
+        u_mu, u_logvar = out.split(self.latent_dim, dim=1) # shape: (B, latent_dim), (B, latent_dim)
+
         # Clamp logvar for numerical stability
         u_logvar = torch.clamp(u_logvar, min=-self.logvar_clamp, max=self.logvar_clamp)
         
@@ -98,25 +77,11 @@ class decoder(torch.nn.Module):
         self.dropout = dropout
 
         # Project latent vector from (B, latent_dim, 1) to (B, latent_dim, d_model)
-        self.latent_proj = nn.Linear(latent_dim, latent_dim*d_model)
-
-        self.cross_attn = CrossAttentionLatents(d_model=d_model, 
-                                                n_latents=n_latents, 
-                                                n_heads=n_heads, 
-                                                d_ff=d_ff, 
-                                                dropout=dropout, 
-                                                return_attn=False) 
-
-        enc_layer = nn.TransformerEncoderLayer(
-                                d_model=d_model,
-                                nhead=n_heads,
-                                dim_feedforward=d_ff,
-                                dropout=dropout,
-                                activation="gelu",
-                                batch_first=True,
-                                )
-        self.latent_transformer = nn.TransformerEncoder(encoder_layer=enc_layer, 
-                                                        num_layers=n_layers)
+        self.mlp = MLP(in_dim=latent_dim + d_model*2,
+                       out_dim=n_latents*d_model, 
+                       layers=3, 
+                       channels=d_ff, 
+                       dropout=0)
 
         self.apply(self._init_weights) 
 
@@ -128,14 +93,12 @@ class decoder(torch.nn.Module):
     def forward(self, u, z_pert, z_batch):
         # u shape: (B, latent_dim)
         # Project to d_model dimensions: (B, latent_dim) -> (B, latent_dim, d_model)
+
         B = u.shape[0]
-        u = self.latent_proj(u).view(B, self.latent_dim, self.d_model)  # shape: (B, latent_dim, d_model)
+        u = torch.cat([z_pert.view(B, self.d_model), z_batch.view(B, self.d_model), u], dim=1) # shape: (B, latent_dim*2 + n_latents*d_model)
+
+        z = self.mlp(u).view(B, self.n_latents, self.d_model)  # shape: (B, latent_dim, d_model)
         
-        z, _ = self.cross_attn(u) # shape: (B, n_latents, d_model)
-
-        z = torch.cat([z_pert, z_batch, z], dim=1) # shape: (B, n_latents + 2, d_model)
-
-        z = self.latent_transformer(z) # shape: (B, n_latents + 2, d_model)
         return z
 
 
@@ -226,6 +189,28 @@ class PerceiverVAE(torch.nn.Module):
         eps = torch.randn_like(std)
         return mu + eps * std
 
+    #########################################################################################################################
+    def forward(self, gene_seq, expr_seq, query_seq, pert_idx, batch_idx): 
+
+        z_gene = self.gene_embedding(gene_seq) # shape: (B, seq_length, d_model)
+        z_expr = self.expr_embedding(expr_seq) # shape: (B, seq_length, d_model)
+        z_pert = self.pert_norm(self.pert_embedding(pert_idx)) # shape: (B, 1, d_model)
+        z_batch = self.batch_norm(self.batch_embedding(batch_idx)) # shape: (B, 1, d_model)
+
+        z = self.pre_norm(z_gene + z_expr) # shape: (B, seq_length, d_model)
+
+        u_mu, u_logvar = self.encoder(z, z_pert, z_batch) # shape: (B, latent_dim)
+
+        u = self.reparameterize(u_mu, u_logvar) # shape: (B, latent_dim)
+
+        z = self.decoder(u, z_pert, z_batch) # shape: (B, n_latents, d_model)
+        z = torch.cat([z_pert, z_batch, z], dim=1) # shape: (B, n_latents + 2, d_model)
+
+        expr_logits, _ = self.query_decoder(z, query_seq) # shape: (B, n_outputs, n_expr)
+
+        return {'expr_logits': expr_logits, 'u_mu': u_mu, 'u_logvar': u_logvar}
+
+    #########################################################################################################################
     def sample(self, pert_idx, batch_idx, query_seq=None, grad=False, amp=True, how='mle', temperature=1.0, batch_size=64):
 
         B = pert_idx.shape[0] 
@@ -317,23 +302,4 @@ class PerceiverVAE(torch.nn.Module):
             else:
                 raise ValueError(f"Unknown sampling method '{how}'. Use 'logits', 'mle', 'sample', or 'expectation'.")
         
-
-    def forward(self, gene_seq, expr_seq, query_seq, pert_idx, batch_idx): 
-
-        z_gene = self.gene_embedding(gene_seq) # shape: (B, seq_length, d_model)
-        z_expr = self.expr_embedding(expr_seq) # shape: (B, seq_length, d_model)
-        z_pert = self.pert_norm(self.pert_embedding(pert_idx)) # shape: (B, 1, d_model)
-        z_batch = self.batch_norm(self.batch_embedding(batch_idx)) # shape: (B, 1, d_model)
-
-        z = self.pre_norm(z_gene + z_expr) # shape: (B, seq_length, d_model)
-
-        u_mu, u_logvar = self.encoder(z, z_pert, z_batch) # shape: (B, latent_dim)
-
-        u = self.reparameterize(u_mu, u_logvar) # shape: (B, latent_dim)
-
-        z = self.decoder(u, z_pert, z_batch) # shape: (B, n_latents + 2, d_model)
-
-        expr_logits, _ = self.query_decoder(z, query_seq) # shape: (B, n_outputs, n_expr)
-
-        return {'expr_logits': expr_logits, 'u_mu': u_mu, 'u_logvar': u_logvar}
         
