@@ -4,16 +4,12 @@ import scanpy as sc
 import numpy as np
 
 class AdataCollection(torch.utils.data.Dataset):
-    def __init__(self, return_n_vars=2048, log1p=True, get_style='cf_mlm'): 
+    def __init__(self, return_n_vars=2048, log1p=False): 
 
         self.n_obs = 0
-        self.gene_tokens = set(['non-targeting'])  # Initialize with non-targeting token
-        self.pert_tokens = set(['non-targeting'])  # Separate perturbation vocabulary
-        self.batch_tokens = set()
+        self.tokenspace = set(['non-targeting', '<pad>'])  # Unified tokenspace for genes, perts, and batches
         
-        self.gene_token_to_ix = {}  # Gene vocabulary only
-        self.pert_token_to_ix = {}  # Perturbation vocabulary (separate from genes)
-        self.batch_token_to_ix = {}
+        self.token_to_ix = {}  # Unified token vocabulary
 
         self.adata_idx_start = [0]
         self.adata_idx_list = ['none']
@@ -22,37 +18,17 @@ class AdataCollection(torch.utils.data.Dataset):
 
         self.return_n_vars = return_n_vars
         self.log1p = log1p
-        self.get_style = get_style
 
     def get_tokenspace(self): 
-        return sorted(list(self.gene_tokens))  # Ensure deterministic ordering
+        return sorted(list(self.tokenspace))  # Ensure deterministic ordering
 
-    def get_pertspace(self): 
-        return sorted(list(self.pert_tokens))  # Ensure deterministic ordering
-
-    def get_batchspace(self): 
-        return sorted(list(self.batch_tokens))  # Ensure deterministic ordering
-
-    def get_n_genes(self): 
-        return len(self.gene_tokens)
-
-    def get_n_perts(self): 
-        return len(self.pert_tokens)
-
-    def get_n_batches(self): 
-        return len(self.batch_tokens)
+    def get_n_tokens(self): 
+        return len(self.tokenspace)
 
     def __len__(self):
-        if self.get_style in ['cf_mlm', 'pert_mlm']:
-            return self.n_obs
-        elif self.get_style in ['ot']:
-            return self.get_n_perts()
-        else:
-            raise ValueError(f'Invalid get_style: {self.get_style}')
+        return self.n_obs
 
-    
-
-    def register(self, adata_path, req_map, name):
+    def register(self, adata_path, req_map, name, mean_seq_depth, std_seq_depth):
 
         assert name not in self.adatas, f'{name} already registered' 
 
@@ -64,6 +40,9 @@ class AdataCollection(torch.utils.data.Dataset):
         adata.var[req_map['gene']] = adata.var[req_map['gene']].astype('str')
         adata.obs[req_map['pert']] = adata.obs[req_map['pert']].astype('str')
 
+        if req_map['batch'] is not None:
+            adata.obs[req_map['batch']] = adata.obs[req_map['batch']].astype('str')
+
         self.adatas[name] = {
             'adata': adata,
             'nobs': adata.n_obs,
@@ -71,38 +50,37 @@ class AdataCollection(torch.utils.data.Dataset):
             'nperts': len(set(adata.obs[req_map['pert']].values.tolist())),
             'req_map': req_map,
             'idx_start': self.n_obs,
-            'idx_end': self.n_obs + adata.n_obs
+            'idx_end': self.n_obs + adata.n_obs,
+            'mean_seq_depth': mean_seq_depth,
+            'std_seq_depth': std_seq_depth
         } 
 
         self.n_obs += adata.n_obs
 
-        # Add gene names to gene tokens (genes only, not perturbations)
-        self.gene_tokens = self.gene_tokens.union(set(adata.var[req_map['gene']].values.tolist()))
+        # Add all tokens to unified tokenspace
+        gene_tokens = set(adata.var[req_map['gene']].values.tolist())
+        pert_tokens = set(adata.obs[req_map['pert']].values.tolist())
         
-        # Track perturbations separately (not merged with gene tokens)
-        pert_set = set(adata.obs[req_map['pert']].values.tolist())
-        self.pert_tokens = self.pert_tokens.union(pert_set)
+        self.tokenspace = self.tokenspace.union(gene_tokens)
+        self.tokenspace = self.tokenspace.union(pert_tokens)
 
         if req_map['batch'] is None: 
-            self.batch_tokens = self.batch_tokens.union(set([name]))
+            self.tokenspace = self.tokenspace.union(set([name]))
         else: 
-            self.batch_tokens = self.batch_tokens.union(set(adata.obs[req_map['batch']].values.tolist()))
+            batch_tokens = set(adata.obs[req_map['batch']].values.tolist())
+            self.tokenspace = self.tokenspace.union(batch_tokens)
 
         self.adata_idx_start.append(self.n_obs)
         self.adata_idx_list.append(name)
 
-        # Separate vocabularies for genes and perturbations
-        self.gene_token_to_ix = {x: i for i, x in enumerate(sorted(list(self.gene_tokens)))}
-        self.pert_token_to_ix = {x: i for i, x in enumerate(sorted(list(self.pert_tokens)))}
-        self.batch_token_to_ix = {x: i for i, x in enumerate(sorted(list(self.batch_tokens)))}
+        # Update unified token vocabulary
+        self.token_to_ix = {x: i for i, x in enumerate(sorted(list(self.tokenspace)))}
 
     def __str__(self): 
         _str = '-'*100 + '\n'
         _str += 'AdataCollection:\n'
         _str += f'\tTotal nobs: {self.n_obs}\n'
-        _str += f'\tTotal nvars: {len(self.gene_tokens)}\n'
-        _str += f'\tTotal nperts: {len(self.pert_tokens)}\n'
-        _str += f'\tTotal nbatches: {len(self.batch_tokens)}\n\n'
+        _str += f'\tTotal tokens: {len(self.tokenspace)}\n\n'
         _str += f'\t{len(self.adatas)} adatas registered\n'
         for adata_name in self.adatas: 
             _str += f'\t{adata_name}\n'
@@ -112,87 +90,37 @@ class AdataCollection(torch.utils.data.Dataset):
         _str += '-'*100 + '\n'
         return _str
 
-    
 
-    def _get_cf_mlm(self, idx, n=None): 
-
-        adata_name = self.adata_idx_list[np.digitize(idx, self.adata_idx_start)] 
-        
-        adata = self.adatas[adata_name]['adata']
-        req_map = self.adatas[adata_name]['req_map']
-        idx = idx - self.adatas[adata_name]['idx_start'] 
-
-        tmp = adata[idx]
-        print(tmp.obs[req_map['batch']].values.item())
-
-        # Get pert_token first, before any conditional logic
-        pert_token = tmp.obs[req_map['pert']].values.item()
-
-        if n is None:
-            x = tmp.X
-            gene_tokens = tmp.var[req_map['gene']].values
-        else: 
-            if pert_token in tmp.var[req_map['gene']].values:
-                # if pertrubed profile, try to include the perturbed gene more often
-                probs = np.zeros(tmp.n_vars)
-                probs[tmp.var[req_map['gene']].values == pert_token] = 100
-                probs = probs / probs.sum()
-                var_ix = np.random.choice(np.arange(tmp.n_vars), size=n, replace=False, p=probs)
-            else:
-                var_ix = np.random.choice(np.arange(tmp.n_vars), size=n, replace=False)
-
-            x = tmp.X[:, var_ix]
-            gene_tokens = tmp.var[req_map['gene']].values[var_ix]
-        
-
-        if req_map['batch'] is None: 
-            batch_token = adata_name
-        else: 
-            batch_token = tmp.obs[req_map['batch']].values.item()
-
-        x = x.toarray() if sparse.issparse(x) else x
-        x = x.ravel()
-        x = torch.tensor(x, dtype=torch.float32)
-
-        # TODO: convert this to a vectorized map operation
-        gene_token_ixs = torch.tensor([self.gene_token_to_ix[x] for x in gene_tokens], dtype=torch.long)
-        #pert_token_ix = torch.tensor([self.pert_token_to_ix[pert_token]], dtype=torch.long)
-        batch_token_ix = torch.tensor([self.batch_token_to_ix[batch_token]], dtype=torch.long)
-
-        # check if pert_token is in the sampled gene_tokens 
-        # if pert_token is not in the sampled gene tokens then return zeros tensor of shape gene_token_ixs 
-        # if it is, then return a tensor with all zeros except for the pert_token_ix
-        y_pert = torch.zeros(len(gene_tokens), dtype=torch.long)
-        if pert_token in gene_tokens: 
-            pos_idx = np.where(gene_tokens == pert_token)[0][0]
-            y_pert[pos_idx] = 1 
-
-        if self.log1p: 
-            x = torch.log1p(x)
-
-        # checl for nan or inf 
-        assert not torch.isnan(x).any(), 'x is nan'
-        assert not torch.isinf(x).any(), 'x is inf'
-
-        return x, gene_token_ixs, batch_token_ix, y_pert
-
-    def _get_pert_mlm(self, idx, n=None): 
+    def _get(self, idx, n=None): 
 
         adata_name = self.adata_idx_list[np.digitize(idx, self.adata_idx_start)] 
         
         adata = self.adatas[adata_name]['adata']
         req_map = self.adatas[adata_name]['req_map']
         idx = idx - self.adatas[adata_name]['idx_start'] 
+        mean_seq_depth = self.adatas[adata_name]['mean_seq_depth']
+        std_seq_depth = self.adatas[adata_name]['std_seq_depth']
 
         tmp = adata[idx]
+
+        # get seq depth for this cell (sum of counts)
+        seq_depth = tmp.X.sum().item()
+        zscore_seq_depth = (seq_depth - mean_seq_depth) / std_seq_depth
+        zscore_seq_depth = torch.tensor(zscore_seq_depth, dtype=torch.float32)
+        
         if n is None:
             x = tmp.X
             gene_tokens = tmp.var[req_map['gene']].values
             pert_token = tmp.obs[req_map['pert']].values.item()
         else: 
-            var_ix = np.random.choice(np.arange(adata.n_vars), size=n, replace=False)
+            nx = adata.n_vars
+            var_ix = np.random.choice(np.arange(min(nx, n)), size=min(nx, n), replace=False)
             x = tmp.X[:, var_ix]
             gene_tokens = tmp.var[req_map['gene']].values[var_ix]
+            if n > nx:
+                gene_tokens = np.concatenate([gene_tokens, 
+                                              np.array(['<pad>']*(n - nx))]) 
+                x = np.concatenate([x, np.zeros((tmp.n_obs, n - nx))], axis=1)
         
         pert_token = tmp.obs[req_map['pert']].values.item()
 
@@ -206,8 +134,8 @@ class AdataCollection(torch.utils.data.Dataset):
         x = torch.tensor(x, dtype=torch.float32)
 
         # TODO: convert this to a vectorized map operation
-        gene_token_ixs = torch.tensor([self.gene_token_to_ix[x] for x in gene_tokens], dtype=torch.long)
-        batch_token_ix = torch.tensor([self.batch_token_to_ix[batch_token]], dtype=torch.long)
+        gene_token_ixs = torch.tensor([self.token_to_ix[x] for x in gene_tokens], dtype=torch.long)
+        batch_token_ix = torch.tensor([self.token_to_ix[batch_token]], dtype=torch.long)
 
         if self.log1p: 
             x = torch.log1p(x)
@@ -216,10 +144,10 @@ class AdataCollection(torch.utils.data.Dataset):
         assert not torch.isnan(x).any(), 'x is nan'
         assert not torch.isinf(x).any(), 'x is inf'
 
-        # Now pert_idx uses the separate pert_token_to_ix vocabulary
-        pert_idx = torch.tensor([self.pert_token_to_ix[pert_token]], dtype=torch.long)
+        # Use unified token_to_ix vocabulary
+        pert_idx = torch.tensor([self.token_to_ix[pert_token]], dtype=torch.long)
 
-        return x, gene_token_ixs, batch_token_ix, pert_idx
+        return x, gene_token_ixs, batch_token_ix, pert_idx, zscore_seq_depth
 
     def sample_pert(self, adata_name, n_obs=10, n_vars=1000, pert_token=None, max_count=1000): 
 
@@ -253,14 +181,14 @@ class AdataCollection(torch.utils.data.Dataset):
 
         gene_names = adata.var[req_map['gene']].values[gene_ixs].tolist()
 
-        gene_token_ixs = torch.tensor([self.gene_token_to_ix[x] for x in gene_names], dtype=torch.long)
+        gene_token_ixs = torch.tensor([self.token_to_ix[x] for x in gene_names], dtype=torch.long)
         gene_token_ixs = gene_token_ixs.view(1, -1).expand(n_obs, -1)
 
-        # Now pert_token_ix uses the separate pert_token_to_ix vocabulary
-        pert_token_ix = torch.tensor([self.pert_token_to_ix[pert_token]], dtype=torch.long)
+        # Use unified token_to_ix vocabulary
+        pert_token_ix = torch.tensor([self.token_to_ix[pert_token]], dtype=torch.long)
         pert_token_ix = pert_token_ix.view(1, -1).expand(n_obs, -1) 
 
-        batch_token = torch.tensor([self.batch_token_to_ix[adata_name]], dtype=torch.long)
+        batch_token = torch.tensor([self.token_to_ix[adata_name]], dtype=torch.long)
         batch_token = batch_token.view(1, -1).expand(n_obs, -1) 
 
         return ctrl_x, pert_x, gene_token_ixs, pert_token_ix, batch_token
@@ -301,20 +229,15 @@ class AdataCollection(torch.utils.data.Dataset):
         gene_names = adata.var[req_map['gene']].values.tolist()
         
         # Create gene sequence (same for all cells)
-        gene_token_ixs = torch.tensor([self.gene_token_to_ix[x] for x in gene_names], dtype=torch.long)
+        gene_token_ixs = torch.tensor([self.token_to_ix[x] for x in gene_names], dtype=torch.long)
         gene_seq = gene_token_ixs.view(1, -1).expand(n_obs, -1)
         
         # Create batch sequence
-        batch_token = torch.tensor([self.batch_token_to_ix[adata_name]], dtype=torch.long)
+        batch_token = torch.tensor([self.token_to_ix[adata_name]], dtype=torch.long)
         batch_seq = batch_token.view(1, -1).expand(n_obs, -1)
         
         return gene_seq, batch_seq, ctrl_x
 
     def __getitem__(self, idx):
 
-        if self.get_style == 'cf_mlm':
-            return self._get_cf_mlm(idx, n=self.return_n_vars)
-        elif self.get_style == 'pert_mlm':
-            return self._get_pert_mlm(idx, n=self.return_n_vars)
-        else:
-            raise ValueError(f'Invalid get_style: {self.get_style}')
+        return self._get(idx, n=self.return_n_vars)

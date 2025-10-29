@@ -64,6 +64,7 @@ class QueryDecoder(nn.Module):
 
         # Query embeddings (optionally tie to an external embedding)
         self.query_emb = tie_query_emb if tie_query_emb is not None else nn.Embedding(n_queries_vocab, d_model)
+        self.query_dropout = nn.Dropout(dropout) 
 
         # Cross-attention: queries -> latents
         self.ln_q = nn.LayerNorm(d_model)
@@ -108,6 +109,19 @@ class QueryDecoder(nn.Module):
             nn.LayerNorm(d_model),
             nn.Linear(d_model, out_dim, bias=bias),
         )
+
+        #self.apply(self.init_weights)
+
+    def init_weights(self, module):
+        if isinstance(module, nn.Embedding):
+            torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)
+        elif isinstance(module, nn.Linear):
+            torch.nn.init.xavier_uniform_(module.weight)
+            if module.bias is not None:
+                torch.nn.init.constant_(module.bias, 0.0)
+        elif isinstance(module, nn.LayerNorm):
+            torch.nn.init.constant_(module.weight, 1.0)
+            torch.nn.init.constant_(module.bias, 0.0)
 
     def _flash_attention(
         self,
@@ -181,7 +195,7 @@ class QueryDecoder(nn.Module):
         assert D == self.d_model, f"D mismatch: latents have {D}, expected {self.d_model}"
 
         # Build query embeddings
-        q = self.query_emb(query_indices)            # (B, Q, D)
+        q = self.query_dropout(self.query_emb(query_indices))            # (B, Q, D)
 
         # Pre-norm
         qn  = self.ln_q(q)

@@ -1,8 +1,8 @@
 # VAE Training Configuration
 
-exp_name: "v2_vae"
-inference_output: "/home/teddy/local/workflow_outputs/vcc/inference/v2_vae_inference.h5ad"
-submission_output: "/home/teddy/local/workflow_outputs/vcc/inference/v2_vae_submission.vcc"
+exp_name: "v12_vae"
+inference_output: "/home/teddy/local/workflow_outputs/vcc/inference/v11_vae_inference.h5ad"
+submission_output: "/home/teddy/local/workflow_outputs/vcc/inference/v11_vae_submission.vcc"
 
 vcc_data: "/home/teddy/local/data/vcc"
 gene_list: "/home/teddy/local/data/vcc/gene_names.csv"
@@ -12,61 +12,72 @@ script_dir: "/home/teddy/local/evans-vcc/workflow/scripts"
 # Training configuration
 train:
   # Data loading
-  nvars: 2000
-  batch_size: 200
+  nvars: 18000
+  batch_size: 50
   num_workers: 20
-  max_count: 1000
+  max_count: 10000
   
   # Model architecture
-  latent_dim: 128  # Dimension of VAE latent space (u)
-  n_latents: 64  # Number of perceiver latent vectors
-  d_model: 64
-  n_layers: 4
-  n_heads: 4
+  latent_dim: 4  # Dimension of VAE latent space (u)
+  n_latents: 128  # Number of perceiver latent vectors
+  d_model: 128
+  n_layers: 6
+  n_heads: 8
   d_ff: 1024
   dropout: 0.1
+  tie_embeddings: false  # Share embeddings between tokens, perturbations, and query decoder (reduces parameters)
   
   # Training hyperparameters
-  n_epochs: 5
-  start_lr: 1e-5
-  target_lr: 1e-4
-  weight_decay: 1e-4
-  bert_parameter_decays: true  # Use BERT-style parameter decay (no decay for LayerNorm and biases)
-  label_smoothing: 0.01
-  warmup_batches: 100
+  n_epochs: 3
+  start_lr: 1e-8
+  target_lr: 5e-5
+  weight_decay: 1e-2
+  pert_embed_wd: 0 #1e-4  # Weight decay for perturbation embedding (null = use weight_decay) ; note will probably break if tie_embeddings=True. 
+  bert_parameter_decays: true   # Use BERT-style parameter decay (no decay for LayerNorm and biases)
+  label_smoothing: 0.0          # only used for categorical distribution
+  warmup_batches: 1000
   grad_clip_norm: 5.0  # Gradient clipping max norm for stability
   
   # Loss weights (Conditional VAE - no perturbation classification)
-  start_kl: 1e-4  # Starting KL weight (annealing from 0 helps prevent posterior collapse)
-  target_kl: 1e-2  # Target KL weight (beta-VAE)
-  kl_anneal_steps: 10000  # Linearly anneal KL weight over this many steps
+  start_kl: 0  # Starting KL weight (annealing from 0 helps prevent posterior collapse)
+  target_kl: 1e-3  # Target KL weight (beta-VAE)
+  kl_anneal_steps: 15000  # Linearly anneal KL weight over this many steps
   expr_weight: 1.0  # Weight for expression reconstruction loss
-  consistency_weight: 0.01  # Weight for consistency loss between split sequences (too high causes collapse!)
+  consistency_weight: 1e-5  # Weight for consistency loss between different input subsets
+  grl_weight: 1e-5  # Lambda parameter for gradient reversal layer (controls gradient reversal strength during backprop). Set to 0 to disable.
   
   # Model stability
-  logvar_clamp: 10.0  # Clamp log variance to [-logvar_clamp, logvar_clamp] for numerical stability
+  logvar_clamp: 15.0  # Clamp log variance to [-logvar_clamp, logvar_clamp] for numerical stability
   au_threshold: 0.1  # KL threshold (nats) for counting active units. Higher=stricter. Range: 0.01 (lenient) to 0.5 (strict)
   
-  # EMA (Exponential Moving Average) parameters
-  ema: false  # Enable EMA for model weights
-  ema_decay: 0.999  # EMA decay factor (closer to 1.0 = slower, smoother updates)
+  # Output distribution
+  distr: "zinb"  # Distribution for expression output: 'zinb', 'zig', or 'categorical'
+                 # - 'zinb': Zero-Inflated Negative Binomial (discrete counts with overdispersion)
+                 # - 'zig': Zero-Inflated Gamma on log1p-counts (continuous hurdle model in log space)
+                 # - 'categorical': Categorical over count bins
   
   # Checkpointing
   load_from_checkpoint: true
-  save_every: 2500
+  save_every: 5000
 
 # Inference configuration
 infer:
-  n_ctrl_samples: 25000  # Number of control cells to generate from latent space
-  batch_name: "vcc_train"
-  predict_ctrls: false  # If true, sample control cells from VAE. If false, sample from training non-targeting cells
+  n_ctrl_samples: 20000  # Number of control cells to generate from latent space
+  batch_name: "vcc_train" #"Flex_1_01"
   
   # Output decoding strategy (how to convert expression logits to counts)
-  how: "sample"  # 'mle' (argmax, deterministic), 'sample' (stochastic), or 'expectation' (weighted avg)
-  temperature: 0.7   # Sampling temperature: lower=more deterministic, higher=more diverse. Range: 0.5-1.0
-  
+  how: "sample"  # 'mode' (argmax/mode, deterministic), 'sample' (stochastic), or 'mean' (expectation)
+  truncate_val: 5.0  # [null = No truncation]. Truncate latent variable u to [-truncate_val, truncate_val] to prevent unlikely samples (null = no truncation)
+  temperature: 1.0  # Temperature for sampling (default=1.0). Controls stochasticity while preserving mean.
+                    # Lower temp = less variance/randomness, higher temp = more variance/randomness.
+                    # Only applies when how='sample'. Variance scales linearly with temperature.
+                    # Example: temperature=0.5 gives half the variance, temperature=2.0 doubles it.
+
   # Performance optimization
   batch_size: 32  # Batch size for inference (larger = faster, but limited by GPU memory)
   use_amp: true  # Use automatic mixed precision (2-3x speedup on modern GPUs)
+  
+  # New predict.py parameters
+  verbose: true  # Enable verbose output during prediction
 
 

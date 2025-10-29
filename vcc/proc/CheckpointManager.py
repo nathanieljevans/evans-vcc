@@ -11,19 +11,35 @@ class TokenspaceMismatchError(Exception):
 class _MockAnnc:
     """Minimal mock object to provide annc interface when loading from checkpoint."""
 
-    def __init__(self, gene_token_to_ix, pert_token_to_ix, batch_token_to_ix):
-        self.gene_token_to_ix = gene_token_to_ix
-        self.pert_token_to_ix = pert_token_to_ix
-        self.batch_token_to_ix = batch_token_to_ix
-        self.gene_tokens = set(gene_token_to_ix.keys())
-        self.pert_tokens = set(pert_token_to_ix.keys())
-        self.batch_tokens = set(batch_token_to_ix.keys())
+    def __init__(self, token_to_ix=None, gene_token_to_ix=None, pert_token_to_ix=None, batch_token_to_ix=None, unified_vocab=True):
+        self.unified_vocab = unified_vocab
+        
+        if unified_vocab:
+            # Unified tokenspace
+            self.token_to_ix = token_to_ix
+            self.tokenspace = set(token_to_ix.keys())
+        else:
+            # Separate vocabularies (legacy)
+            self.gene_token_to_ix = gene_token_to_ix
+            self.pert_token_to_ix = pert_token_to_ix
+            self.batch_token_to_ix = batch_token_to_ix
+            self.gene_tokens = set(gene_token_to_ix.keys())
+            self.pert_tokens = set(pert_token_to_ix.keys())
+            self.batch_tokens = set(batch_token_to_ix.keys())
 
     def get_tokenspace(self):
-        return self.gene_tokens
+        if self.unified_vocab:
+            return sorted(list(self.tokenspace))
+        else:
+            return self.gene_tokens
 
     def get_n_batches(self):
-        return len(self.batch_tokens)
+        if self.unified_vocab:
+            # For unified vocab, can't easily determine number of batches
+            # This is a limitation but shouldn't be needed for inference
+            return 0
+        else:
+            return len(self.batch_tokens)
 
 
 class CheckpointManager:
@@ -40,9 +56,6 @@ class CheckpointManager:
         
     def save(self, filepath, epoch, best_auroc, loss):
         """Save comprehensive checkpoint."""
-        # Save separate perturbation vocabulary (not derived from gene_token_to_ix)
-        pert_token_to_ix = self.annc.pert_token_to_ix.copy()
-        
         # If EMA is enabled, save EMA weights instead of live weights
         if self.ema_manager is not None:
             with self.ema_manager.apply_to(self.model):
@@ -50,23 +63,41 @@ class CheckpointManager:
         else:
             model_state_dict = self.model.state_dict()
         
-        checkpoint = {
-            'model_state_dict': model_state_dict,
-            'epoch': epoch,
-            'best_auroc': best_auroc,
-            'loss': loss,
-            'model_config': self.model_config,
-            'tokenspace': sorted(list(self.annc.gene_tokens)),
-            'gene_token_to_ix': self.annc.gene_token_to_ix.copy(),
-            'pert_token_to_ix': pert_token_to_ix,  # Separate perturbation vocabulary with unique indices
-            'batch_token_to_ix': self.annc.batch_token_to_ix.copy(),
-            'annc_metadata': {
-                'token_space': self.annc.get_tokenspace(),
-                'pert_space': self.annc.get_pertspace(),
-                'batch_space': self.annc.get_batchspace(),
-            },
-            'unified_vocab': False  # Flag to indicate this uses separate gene-pert vocabularies
-        }
+        # Check if annc uses unified tokenspace (AdataCollection) or separate vocabularies
+        has_unified_vocab = hasattr(self.annc, 'token_to_ix') and not hasattr(self.annc, 'gene_token_to_ix')
+        
+        if has_unified_vocab:
+            # Unified tokenspace (AdataCollection)
+            checkpoint = {
+                'model_state_dict': model_state_dict,
+                'epoch': epoch,
+                'best_auroc': best_auroc,
+                'loss': loss,
+                'model_config': self.model_config,
+                'tokenspace': self.annc.get_tokenspace(),
+                'token_to_ix': self.annc.token_to_ix.copy(),
+                'unified_vocab': True  # Flag to indicate this uses unified vocabulary
+            }
+        else:
+            # Separate vocabularies (legacy format)
+            pert_token_to_ix = self.annc.pert_token_to_ix.copy()
+            checkpoint = {
+                'model_state_dict': model_state_dict,
+                'epoch': epoch,
+                'best_auroc': best_auroc,
+                'loss': loss,
+                'model_config': self.model_config,
+                'tokenspace': sorted(list(self.annc.gene_tokens)),
+                'gene_token_to_ix': self.annc.gene_token_to_ix.copy(),
+                'pert_token_to_ix': pert_token_to_ix,
+                'batch_token_to_ix': self.annc.batch_token_to_ix.copy(),
+                'annc_metadata': {
+                    'token_space': self.annc.get_tokenspace(),
+                    'pert_space': self.annc.get_pertspace(),
+                    'batch_space': self.annc.get_batchspace(),
+                },
+                'unified_vocab': False
+            }
         
         # Add training state if components exist
         if self.optimizer is not None:
@@ -135,13 +166,23 @@ class CheckpointManager:
 
         # Create mock annc if not provided (for inference)
         if self.annc is None:
-            if 'gene_token_to_ix' not in checkpoint:
-                raise ValueError("Cannot create annc: no token mappings in checkpoint")
-            self.annc = _MockAnnc(
-                checkpoint['gene_token_to_ix'],
-                checkpoint.get('pert_token_to_ix', {}),
-                checkpoint.get('batch_token_to_ix', {})
-            )
+            unified_vocab = checkpoint.get('unified_vocab', False)
+            if unified_vocab:
+                if 'token_to_ix' not in checkpoint:
+                    raise ValueError("Cannot create annc: no token_to_ix in checkpoint")
+                self.annc = _MockAnnc(
+                    token_to_ix=checkpoint['token_to_ix'],
+                    unified_vocab=True
+                )
+            else:
+                if 'gene_token_to_ix' not in checkpoint:
+                    raise ValueError("Cannot create annc: no token mappings in checkpoint")
+                self.annc = _MockAnnc(
+                    gene_token_to_ix=checkpoint['gene_token_to_ix'],
+                    pert_token_to_ix=checkpoint.get('pert_token_to_ix', {}),
+                    batch_token_to_ix=checkpoint.get('batch_token_to_ix', {}),
+                    unified_vocab=False
+                )
 
         # Strict tokenspace validation - will throw exception if mismatch
         # Skip validation if we just created a mock annc from checkpoint (tokenspace should match by construction)
@@ -154,11 +195,20 @@ class CheckpointManager:
         # Load training state if requested
         if load_training_state and strict:
             if 'optimizer_state_dict' in checkpoint and self.optimizer is not None:
-                self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'], strict=strict)
+                try:
+                    self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+                except ValueError as e:
+                    # Handle parameter group mismatch (e.g., when pert_embed_wd changes)
+                    if "different number of parameter groups" in str(e):
+                        print(f"WARNING: Cannot load optimizer state due to parameter group mismatch.")
+                        print(f"         This is expected when changing weight decay configuration.")
+                        print(f"         Continuing with fresh optimizer state (momentum/variance reset).")
+                    else:
+                        raise
             if 'scaler_state_dict' in checkpoint and self.scaler is not None:
-                self.scaler.load_state_dict(checkpoint['scaler_state_dict'], strict=strict)
+                self.scaler.load_state_dict(checkpoint['scaler_state_dict'])
             if 'scheduler_state_dict' in checkpoint and self.scheduler is not None:
-                self.scheduler.load_state_dict(checkpoint['scheduler_state_dict'], strict=strict)
+                self.scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
 
         return {
             'epoch': checkpoint.get('epoch', 0),
@@ -178,6 +228,55 @@ class CheckpointManager:
 
     def _validate_tokenspace_strict(self, checkpoint):
         """Strictly validate tokenspace - throw exception if mismatch."""
+        # Check if checkpoint and annc use unified vocabulary
+        checkpoint_unified = checkpoint.get('unified_vocab', False)
+        annc_unified = hasattr(self.annc, 'token_to_ix') and not hasattr(self.annc, 'gene_token_to_ix')
+        
+        if checkpoint_unified != annc_unified:
+            raise TokenspaceMismatchError(
+                f"Vocabulary format mismatch! Checkpoint uses {'unified' if checkpoint_unified else 'separate'} "
+                f"vocabulary, but current annc uses {'unified' if annc_unified else 'separate'} vocabulary."
+            )
+        
+        if annc_unified:
+            # Validate unified tokenspace
+            if 'token_to_ix' not in checkpoint:
+                raise ValueError("No tokenspace information in checkpoint - cannot validate!")
+            
+            current_token_mapping = self.annc.token_to_ix
+            saved_token_mapping = checkpoint['token_to_ix']
+            current_tokens = set(current_token_mapping.keys())
+            saved_tokens = set(saved_token_mapping.keys())
+            
+            # Check token set
+            if current_tokens != saved_tokens:
+                missing_tokens = current_tokens - saved_tokens
+                extra_tokens = saved_tokens - current_tokens
+                error_msg = f"Tokenspace mismatch! "
+                if missing_tokens:
+                    error_msg += f"Current has {len(missing_tokens)} tokens not in checkpoint. "
+                if extra_tokens:
+                    error_msg += f"Checkpoint has {len(extra_tokens)} tokens not in current. "
+                error_msg += f"Current: {len(current_tokens)} tokens, Checkpoint: {len(saved_tokens)} tokens."
+                raise TokenspaceMismatchError(error_msg)
+            
+            # Check token mappings (order matters!)
+            if current_token_mapping != saved_token_mapping:
+                mismatches = []
+                for token, current_idx in current_token_mapping.items():
+                    saved_idx = saved_token_mapping.get(token)
+                    if saved_idx != current_idx:
+                        mismatches.append(f"{token}: current_idx={current_idx}, saved_idx={saved_idx}")
+                
+                if mismatches:
+                    error_msg = f"Token index mapping mismatch! {len(mismatches)} tokens have different indices. "
+                    error_msg += f"Examples: {'; '.join(mismatches[:3])}"
+                    if len(mismatches) > 3:
+                        error_msg += f" (and {len(mismatches)-3} more)"
+                    raise TokenspaceMismatchError(error_msg)
+            return
+        
+        # Validate separate vocabularies (legacy)
         if 'gene_token_to_ix' not in checkpoint:
             raise ValueError("No tokenspace information in checkpoint - cannot validate!")
             
@@ -281,11 +380,28 @@ class CheckpointManager:
         """Validate model configuration matches."""
         if not saved_config:
             return
-            
-        current_n_gene = len(self.annc.get_tokenspace())
-        current_n_batch = self.annc.get_n_batches()
         
-        if saved_config.get('n_gene') != current_n_gene:
-            warnings.warn(f"Gene count mismatch: saved {saved_config.get('n_gene')}, current {current_n_gene}")
-        if saved_config.get('n_batch') != current_n_batch:
-            warnings.warn(f"Batch count mismatch: saved {saved_config.get('n_batch')}, current {current_n_batch}")
+        # Only validate if annc has the necessary methods
+        # For unified tokenspace (AdataCollection), skip legacy validation
+        has_unified_vocab = hasattr(self.annc, 'token_to_ix') and not hasattr(self.annc, 'gene_token_to_ix')
+        
+        if has_unified_vocab:
+            # For unified vocab, validate tokenspace size if model uses it
+            if 'tokenspace' in saved_config:
+                current_n_tokens = len(self.annc.get_tokenspace())
+                saved_tokenspace = saved_config.get('tokenspace', [])
+                if isinstance(saved_tokenspace, list):
+                    saved_n_tokens = len(saved_tokenspace)
+                    if saved_n_tokens != current_n_tokens:
+                        warnings.warn(f"Tokenspace size mismatch: saved {saved_n_tokens}, current {current_n_tokens}")
+        else:
+            # Legacy validation for separate vocabularies
+            if hasattr(self.annc, 'get_tokenspace'):
+                current_n_gene = len(self.annc.get_tokenspace())
+                if saved_config.get('n_gene') != current_n_gene:
+                    warnings.warn(f"Gene count mismatch: saved {saved_config.get('n_gene')}, current {current_n_gene}")
+            
+            if hasattr(self.annc, 'get_n_batches'):
+                current_n_batch = self.annc.get_n_batches()
+                if saved_config.get('n_batch') != current_n_batch:
+                    warnings.warn(f"Batch count mismatch: saved {saved_config.get('n_batch')}, current {current_n_batch}")

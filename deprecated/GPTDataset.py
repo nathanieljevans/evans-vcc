@@ -45,61 +45,47 @@ from torch.utils.data import Dataset
 
 
 class GPTDataset(Dataset): 
-    def __init__(self, adata, tokenspace, seq_len=1024, return_x=False): 
+    def __init__(self, adata, tokenspace, seq_len=1024, max_start_ix=10000): 
         self.adata = adata 
         self.tokenspace = tokenspace
-        self.end_token = tokenspace.index('<end>')
         self.seq_len = seq_len
+        self.max_start_ix = max_start_ix
         self.gene_names = np.array(adata.var_names.tolist())
         self.token2ix = {token: i for i, token in enumerate(tokenspace)}
-        self.return_x = return_x
 
     def __len__(self): 
         return len(self.adata)
 
     def __getitem__(self, idx): 
 
-        x = self.adata[idx].X.toarray().ravel() 
+        x = self.adata[idx].X.toarray().ravel().copy()
         sorted_ixs = np.argsort(-x)
-        sorted_x = x[sorted_ixs]   
-        zero_indices = np.where(sorted_x == 0)[0]
+        x_sorted = x[sorted_ixs]   
+        ranks = torch.arange(1, len(sorted_ixs) + 1, dtype=torch.long)
 
-        if len(zero_indices) == 0:
-            first_zero_ix = len(sorted_x)
-        else:
-            first_zero_ix = zero_indices[0]
+        seq_start_ix = np.random.randint(0, self.max_start_ix) 
 
-        # randomly sample a start index
-        if first_zero_ix < self.seq_len: 
-            start_ix = 0 
-            sorted_nnz_ixs = sorted_ixs[:first_zero_ix]
-        else: 
-            start_ix = np.random.randint(0, first_zero_ix - self.seq_len)
-            sorted_nnz_ixs = sorted_ixs[start_ix:start_ix + self.seq_len]
+        sorted_ixs = sorted_ixs[seq_start_ix:(seq_start_ix + self.seq_len - 1)]
+        ranks = ranks[seq_start_ix:(seq_start_ix + self.seq_len - 1)]
+        x_sorted = x_sorted[seq_start_ix:(seq_start_ix + self.seq_len - 1)]
 
-        tokens = self.gene_names[sorted_nnz_ixs].tolist() 
-        if len(tokens) > self.seq_len: 
-            tokens = tokens[:self.seq_len]
-        elif len(tokens) == self.seq_len: 
-            pass 
-        else: 
-            # else add end and pad tokens 
-            tokens = tokens + ['<end>']
-            n_pad = self.seq_len - len(tokens)
-            tokens = tokens + ['<pad>'] * n_pad 
+        tokens = self.gene_names[sorted_ixs].tolist() 
             
         # add pert token at the beginning 
-        target_gene = self.adata.obs.target_gene.iloc[idx]   
-        tokens = [target_gene] + tokens 
-        
-        # add cls token at the end 
-        tokens = tokens + ['<cls>'] 
-        token_ixs = torch.tensor([self.token2ix[token] for token in tokens], dtype=torch.long)
-        if self.return_x: 
-            x = torch.tensor(x, dtype=torch.float32)
-            return token_ixs, x 
-        else: 
-            return token_ixs 
+        gene_target = self.adata.obs.target_gene.iloc[idx]  
+        x_target = np.array([0])
+        # Use rank 0 for the perturbation target to indicate it's special
+        rank_target = torch.tensor([0], dtype=torch.long)
+
+        tokens = [gene_target] + tokens 
+        x_sorted = np.concatenate([x_target, x_sorted])
+        ranks = torch.cat([rank_target, ranks])
+
+        seq = [self.token2ix[token] for token in tokens]
+        seq = torch.tensor(seq, dtype=torch.long)
+        x_sorted = torch.tensor(x_sorted, dtype=torch.float32)
+
+        return seq, x_sorted, ranks
 
 
 

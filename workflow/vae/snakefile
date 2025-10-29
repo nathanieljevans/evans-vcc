@@ -45,9 +45,11 @@ python {input.script} \\
     --kl_anneal_steps {config['train']['kl_anneal_steps']} \\
     --expr_weight {config['train']['expr_weight']} \\
     --consistency_weight {config['train']['consistency_weight']} \\
+    --grl_weight {config['train']['grl_weight']} \\
     --logvar_clamp {config['train']['logvar_clamp']} \\
     --grad_clip_norm {config['train']['grad_clip_norm']} \\
     --au_threshold {config['train']['au_threshold']} \\
+    --distr {config['train']['distr']} \\
     --ckpt_dir {CKPT_DIR} \\
     --exp_name {EXP_NAME} \\
     --save_every {config['train']['save_every']}"""
@@ -55,9 +57,10 @@ python {input.script} \\
             cmd += " \\\n    --load_from_checkpoint"
         if config['train']['bert_parameter_decays']:
             cmd += " \\\n    --bert_parameter_decays"
-        if config['train']['ema']:
-            cmd += " \\\n    --ema"
-            cmd += f" \\\n    --ema_decay {config['train']['ema_decay']}"
+        if config['train']['tie_embeddings']:
+            cmd += " \\\n    --tie_embeddings"
+        if config['train']['pert_embed_wd'] is not None:
+            cmd += f" \\\n    --pert_embed_wd {config['train']['pert_embed_wd']}"
         os.system(cmd)
 
 # Inference rule
@@ -91,14 +94,17 @@ python {input.script} \\
     --batch_name {config['infer']['batch_name']} \\
     --n_ctrl_samples {config['infer']['n_ctrl_samples']} \\
     --how {config['infer']['how']} \\
-    --temperature {config['infer']['temperature']} \\
     --batch_size {config['infer']['batch_size']}"""
         
         # Add optional flags
         if config['infer']['use_amp']:
             cmd += " \\\n    --use_amp"
-        if config['infer']['predict_ctrls']:
-            cmd += " \\\n    --predict_ctrls"
+        if config['infer']['verbose']:
+            cmd += " \\\n    --verbose"
+        if config['infer']['truncate_val'] is not None:
+            cmd += f" \\\n    --truncate_val {config['infer']['truncate_val']}"
+        if 'temperature' in config['infer']:
+            cmd += f" \\\n    --temperature {config['infer']['temperature']}"
 
         # Execute the command
         result = os.system(cmd)
